@@ -366,6 +366,7 @@ cooldown          tidak ada — yang mengikat adalah spend dan cap
 | `no live signed offer` | offer kedaluwarsa | pilih miner lain lewat `scan.mjs` |
 | `outcome unknown` saat open | RPC terlalu lambat, transaksi mungkin masuk | rekonsiliasi channel id sebelum retry |
 | config not found / JSON rusak | belum ada `config.json` | salin `config.example.json` |
+| `Invalid package config …package.json` atau file 0 byte di `node_modules` | instalasi terpotong, biasanya disk penuh (`npm error nospc`) | kosongkan disk, `rm -rf node_modules`, `npm install` lagi |
 
 ---
 

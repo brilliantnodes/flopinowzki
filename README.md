@@ -366,6 +366,7 @@ cooldown          none — spend and the cap are what bind
 | `no live signed offer` | offer expired | pick another miner with `scan.mjs` |
 | `outcome unknown` at open | RPC too slow, transaction may have landed | reconcile the channel id before retrying |
 | config not found / invalid JSON | no `config.json` | copy `config.example.json` |
+| `Invalid package config …package.json` or a 0-byte file in `node_modules` | a truncated install, usually a full disk (`npm error nospc`) | free space, `rm -rf node_modules`, `npm install` again |
 
 ---
 
