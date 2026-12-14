@@ -691,6 +691,16 @@ balance left          : ~200 FLOP
 | 48 | `status.mjs` printed 0 vouchers for a wallet that has them | only one instrument id was read | two ids + indexer fallback |
 | 49 | `--concurrency abc` / `--probe abc` produced an empty scan and overwrote a good result | `Number()` without validation | fall back to the default, keep the old file |
 | 50 | A mistyped address read as "0 vouchers" | no ss58 validation | validate before the request |
+| 51 | `--all` only asked for `status=open` | `pendingAck` and `settling` could never be swept | three statuses, ids deduped |
+| 52 | Only the first 60 channels were swept | `limit=60` without pagination | 100 per page + `hasMore` |
+| 53 | A subscription leaked per attempt | the signer's unsubscribe was dropped | unsubscribe called on resolve |
+| 54 | A sweep was cut in half | 90 s ×2 per channel exceeded the parent's 600 s | 45 s, `WAIT_TIMEOUT` carries a message |
+| 55 | `--force` bypassed the deadline guard too | one flag for two guards | `--force` (fee) and `--anyway` (deadline) split |
+| 56 | `--every` garbage spawned a child every 1 ms | `setTimeout(NaN)`; `reclaimSeconds` ignored | validation + config fallback |
+| 57 | One wallet blocked the others during a poll | wallets processed serially | `Promise.all` per wallet |
+| 58 | A failing worker restarted forever | no ceiling | 12 attempts, then `exit 1` |
+| 59 | `sessionSeed` printed to stdout | intent printed as-is | sensitive fields removed |
+| 60 | Child reclaim failures were invisible | `r.code` never read | exit code reported |
 
 ---
 

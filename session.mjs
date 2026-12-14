@@ -70,7 +70,13 @@ if (DEBUG) {
   console.error('[debug] fetch logging on')
 }
 
-const out = (o) => console.log(JSON.stringify(o))
+const redact = (o) => {
+  if (!o || typeof o !== 'object') return o
+  const c = { ...o }
+  for (const k of ['sessionSeed', 'seed', 'privateKey']) delete c[k]
+  return c
+}
+const out = (o) => console.log(JSON.stringify(redact(o)))
 
 function decodeChannel(raw) {
   if (!raw || raw.isNone) return null

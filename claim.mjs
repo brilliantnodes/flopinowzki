@@ -173,12 +173,13 @@ const state = new Map(usable.map((w) => [w.name, { streak: 0, until: 0 }]))
 
 do {
   let next = 20
-  for (const w of usable) {
+  // wallets are independent: one long receipt poll must not hold the others hostage
+  await Promise.all(usable.map(async (w) => {
     const st = state.get(w.name)
-    if (Date.now() < st.until) { next = Math.min(next, Math.max(1, (st.until - Date.now()) / 1000)); continue }
+    if (Date.now() < st.until) { next = Math.min(next, Math.max(1, (st.until - Date.now()) / 1000)); return }
     let r
     try {
-      if (!takeLock(w, 'claim')) { log(w, 'claim', 'another claim is running for this wallet — skip'); continue }
+      if (!takeLock(w, 'claim')) { log(w, 'claim', 'another claim is running for this wallet — skip'); return }
       try { r = await claimOnce(w) } finally { dropLock(w, 'claim') }
     } catch (e) {
       log(w, 'claim', `unexpected: ${String(e && e.message || e).slice(0, 120)}`)
@@ -195,7 +196,7 @@ do {
       st.streak = 0
       st.until = Date.now() + 20e3
     }
-  }
+  }))
   if (ONCE) break
   await sleep(Math.max(1, next) * 1000)
 } while (true)

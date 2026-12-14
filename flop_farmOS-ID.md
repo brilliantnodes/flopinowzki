@@ -690,6 +690,16 @@ saldo sisa            : ~200 FLOP
 | 48 | `status.mjs` mencetak 0 voucher untuk wallet yang punya voucher | hanya satu id instrumen dibaca | dua instrumen + fallback indexer |
 | 49 | `--concurrency abc` / `--probe abc` membuat scan kosong dan menimpa hasil bagus | `Number()` tanpa validasi | fallback ke default, file lama dipertahankan |
 | 50 | Alamat salah → "0 voucher" dengan yakin | tanpa validasi ss58 | alamat divalidasi sebelum request |
+| 51 | `--all` hanya bertanya `status=open` | `pendingAck` & `settling` mustahil di-sweep | tiga status dipindai, id di-dedupe |
+| 52 | Hanya 60 channel pertama yang tersapu | `limit=60` tanpa pagination | halaman 100 + `hasMore` |
+| 53 | Subscription bocor tiap percobaan | unsubscribe dari signer dibuang | unsubscribe dipanggil saat resolve |
+| 54 | Sapuan terpotong di tengah | 90 s ×2 per channel > batas 600 s induk | 45 s, `WAIT_TIMEOUT` berpesan |
+| 55 | `--force` melewati penjaga deadline juga | satu flag untuk dua guard | `--force` (fee) dan `--anyway` (deadline) dipisah |
+| 56 | `--every` ngawur → child tiap 1 ms | `setTimeout(NaN)`; `reclaimSeconds` diabaikan | validasi + fallback config |
+| 57 | Satu wallet memblokir wallet lain saat poll | loop wallet serial | `Promise.all` per wallet |
+| 58 | Worker gagal terus restart selamanya | tanpa batas | 12× lalu keluar `exit 1` |
+| 59 | `sessionSeed` tercetak ke stdout | intent dicetak apa adanya | field sensitif dihapus |
+| 60 | Kegagalan child reclaim tidak terlihat | `r.code` tidak diperiksa | exit code dilaporkan |
 
 ---
 

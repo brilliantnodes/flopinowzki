@@ -50,6 +50,14 @@ function start(j) {
     children.delete(p)
     // a worker that keeps dying (bad config, missing keystore) must slow down, not spin
     strikes[j.name] = code === 0 ? 0 : (strikes[j.name] || 0) + 1
+    if (strikes[j.name] > 12) {
+      // a worker that cannot start at all (bad config, missing keystore) must not be hidden by
+      // an eternal restart loop: the supervisor exits so systemd and the operator can see it
+      console.log(`${stamp()} farm: ${j.name} failed ${strikes[j.name]} times — giving up, fix config.json`)
+      killAll('SIGTERM')
+      setTimeout(() => { killAll('SIGKILL'); process.exit(1) }, 3000).unref()
+      return
+    }
     const delay = Math.min(60 * Math.max(strikes[j.name], 1), 300)
     console.log(`${stamp()} farm: ${j.name} exited (${code}) — restarting in ${delay}s`)
     setTimeout(() => start(j), delay * 1000).unref()

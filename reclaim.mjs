@@ -24,16 +24,23 @@ import { loadConfig, password, log, run, sleep, HERE, takeLock, dropLock } from 
 const args = process.argv.slice(2)
 const flag = (n, d) => { const i = args.indexOf('--' + n); return i >= 0 ? args[i + 1] : d }
 const ONCE = args.includes('--once')
-const EVERY = Number(flag('every', '300'))
 const only = flag('wallet', '')
 const cfg = loadConfig(flag('config', 'config.json'))
+const everyRaw = Number(flag('every', ''))
+// --every garbage used to become NaN, and setTimeout(NaN) spawns a child every millisecond.
+// cfg is read here, after loadConfig, not before it.
+const EVERY = Number.isFinite(everyRaw) && everyRaw >= 10
+  ? everyRaw
+  : Number(cfg.reclaimSeconds || 300)
 const wallets = cfg.wallets.filter((w) => !only || w.name === only)
+if (!wallets.length) { console.error(only ? `no wallet named "${only}" in config` : 'no wallets in config'); process.exit(1) }
 
 async function pass(w) {
   const r = await run(process.execPath, [join(HERE, 'reclaim_extra.mjs'), '--all', '--keystore', w.keystore,
     '--rpc', cfg.rpc || 'wss://testnet.flop.network'],
   { FLOP_KEY_PASSWORD: password(w) }, 600000)
-  const lines = r.out.split('\n').filter((l) => l.trim().startsWith('{'))
+  if (r.code !== 0) log(w, 'reclaim', `reclaim_extra exited ${r.code} — ${(r.out || '').trim().split('\n').pop().slice(0, 140)}`)
+  const lines = (r.out || '').split('\n').filter((l) => l.trim().startsWith('{'))
   let back = 0
   let closed = 0
   for (const l of lines) {
@@ -41,7 +48,9 @@ async function pass(w) {
     try { j = JSON.parse(l) } catch { continue }
     if (j.ok && j.call === 'timeout') { back += Number(j.escrowFlop || 0); closed++ }
     else if (j.ok && /finalize/i.test(j.call || '')) closed++
-    else if (j.code && j.code !== 'NOT_EXPIRED' && j.code !== 'SKIP_NOT_WORTH_FEE') {
+    // NOT_DUE is the normal state of a channel waiting for its deadline: logging it every sweep
+    // buried the real errors
+    else if (j.code && !['NOT_EXPIRED', 'SKIP_NOT_WORTH_FEE', 'NOT_DUE', 'NOT_TIMEOUTABLE'].includes(j.code)) {
       log(w, 'reclaim', `${(j.channel || '').slice(0, 12)} ${j.call || ''} ${j.code} ${j.message || ''}`.trim())
     }
   }

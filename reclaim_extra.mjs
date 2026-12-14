@@ -32,7 +32,8 @@ const flag = (n, d) => { const i = args.indexOf('--' + n); return i >= 0 ? args[
 const CHANNEL = flag('channel')
 const ALL = args.includes('--all')
 const DRY = args.includes('--dry-run')
-const FORCE = args.includes('--force')
+const FORCE = args.includes('--force')          // bypass the fee guard only
+const ANYWAY = args.includes('--anyway')        // bypass the deadline guard (deliberate)
 const BASE_OPEN_FLOP = 0.0121   // measured at 1x; fee = base x nextFeeMultiplier
 // the agent address is derived from the keystore that is passed in: no wallet identity
 // is baked into this file, so the same script runs for any wallet
@@ -57,18 +58,39 @@ const stateOf = (j) => {
   return 'unknown'
 }
 
-async function openChannels() {
+async function fetchStatus(status, offset) {
   // the explorer answers 503 on roughly a third of reads; retry before giving up
-  const u = `${EXPLORER}?agent=${agent()}&status=open&limit=60`
+  const u = `${EXPLORER}?agent=${agent()}&status=${status}&limit=100&offset=${offset}`
   let last
   for (let i = 0; i < 5; i++) {
     try {
       const r = await fetch(u, { headers: { 'user-agent': 'flop-reclaim2' }, signal: AbortSignal.timeout(20000) })
       if (!r.ok) throw new Error(`explorer ${r.status}`)
-      return (await r.json()).data || []
+      return await r.json()
     } catch (e) { last = e; await new Promise((res) => setTimeout(res, 2000 * (i + 1))) }
   }
   throw new Error(`explorer unavailable: ${last?.message || last}`)
+}
+
+async function openChannels() {
+  // a sweep that only asks for status=open can never see a pendingAck or settling channel,
+  // which are exactly the two states the special calls exist for. Ask for all of them, and
+  // follow pagination: the explorer caps a page at 100 rows.
+  const ids = new Map()
+  for (const status of ['open', 'pendingAck', 'settling']) {
+    for (let offset = 0; offset < 1000; offset += 100) {
+      let page
+      try { page = await fetchStatus(status, offset) } catch (e) {
+        if (process.env.FLOP_DEBUG) console.error(`${status}: ${e.message}`)
+        break
+      }
+      const rows = page.data || (Array.isArray(page) ? page : [])
+      for (const c of rows) if (c && c.channelId) ids.set(c.channelId, c.status || status)
+      const more = page.pagination ? page.pagination.hasMore : rows.length === 100
+      if (!more || !rows.length) break
+    }
+  }
+  return [...ids.keys()].map((id) => ({ channelId: id }))
 }
 
 async function main() {
@@ -112,12 +134,12 @@ async function main() {
     const escrowFlop = Number(BigInt(j.escrow) / 10n ** 12n) / 1e6
     // a deadline that has not passed cannot be timed out; checking this first keeps the output
     // honest (NOT_DUE instead of a fee verdict about a channel nobody may touch yet)
-    if (blocksLeft === null && !FORCE) {
+    if (blocksLeft === null && !ANYWAY) {
       out({ ok: false, channel: id, state, call, escrowFlop: Number(BigInt(j.escrow) / 10n ** 12n) / 1e6,
             code: 'NO_DEADLINE', message: 'deadline fields missing — refusing to send blind' })
       continue
     }
-    if (!FORCE && blocksLeft !== null && blocksLeft >= 0) {
+    if (!ANYWAY && blocksLeft !== null && blocksLeft >= 0) {
       out({ ok: false, channel: id, state, call, escrowFlop, code: 'NOT_DUE',
             blocksLeft, message: `waiting ${blocksLeft} block(s) for the deadline` })
       continue
@@ -136,21 +158,29 @@ async function main() {
     for (let attempt = 1; attempt <= 2; attempt++) {
       const tx = api.tx.computeChannel[call](id)
       res = await new Promise((resolve) => {
-      const timer = setTimeout(() => resolve({ code: 'WAIT_TIMEOUT' }), 90000)
-      sdkSignAndSend(tx, account, ({ status, dispatchError, txHash }) => {
-        if (dispatchError) {
-          let msg = dispatchError.toString()
-          if (dispatchError.isModule) {
-            const d = api.registry.findMetaError(dispatchError.asModule)
-            msg = `${d.section}.${d.name}`
+        const timer = setTimeout(() => resolve({ code: 'WAIT_TIMEOUT', message: 'no inclusion within 45s' }), 45000)
+        const finish = (v) => { clearTimeout(timer); resolve(v) }
+        const send = sdkSignAndSend(tx, account, ({ status, dispatchError, txHash }) => {
+          if (dispatchError) {
+            let msg = dispatchError.toString()
+            if (dispatchError.isModule) {
+              const d = api.registry.findMetaError(dispatchError.asModule)
+              msg = `${d.section}.${d.name}`
+            }
+            finish({ code: msg.includes('SessionNotExpired') ? 'NOT_EXPIRED' : 'DISPATCH_ERROR', message: msg, txHash: txHash.toHex() })
+          } else if (status.isInBlock || status.isFinalized) {
+            finish({ ok: true, txHash: txHash.toHex(), block: status.isInBlock ? status.asInBlock.toHex() : status.asFinalized.toHex() })
+          } else if (status.isInvalid || status.isDropped || status.isUsurped || status.isFinalityTimeout) {
+            // these never resolve on their own: without this the promise hung until the 45 s timer
+            finish({ code: 'TX_REJECTED', message: String(status.type) })
           }
-          clearTimeout(timer)
-          resolve({ code: msg.includes('SessionNotExpired') ? 'NOT_EXPIRED' : 'DISPATCH_ERROR', message: msg, txHash: txHash.toHex() })
-        } else if (status.isInBlock || status.isFinalized) {
-          clearTimeout(timer)
-          resolve({ ok: true, txHash: txHash.toHex(), block: status.isInBlock ? status.asInBlock.toHex() : status.asFinalized.toHex() })
+        })
+        // the signer resolves to an unsubscribe function; dropping it leaked a subscription
+        // for every attempt of every channel in the sweep
+        if (send && typeof send.then === 'function') {
+          send.then((u) => { if (typeof u === 'function') { try { u() } catch {} } })
+              .catch((err) => finish({ code: 'TX_FAILED', message: String(err?.message || err).slice(0, 200) }))
         }
-        }).catch((err) => { clearTimeout(timer); resolve({ code: 'TX_FAILED', message: String(err?.message || err).slice(0, 200) }) })
       })
       // "Transaction is outdated" is a stale nonce: usually another process signed with the
       // same account a moment ago. Refetch and try once more before giving up.
