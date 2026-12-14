@@ -37,7 +37,7 @@ const h32 = (bytes, label) => {
   return bytes
 }
 
-function modelIdentityHash(id) {
+export function modelIdentityHash(id) {
   const precision = Number(id.precision)
   if (!Number.isInteger(precision) || precision < 0 || precision > 255) throw new RangeError('precision')
   return blake2AsU8a(u8aConcat(
@@ -75,11 +75,12 @@ export function sessionInfoMessage(challenge, info) {
   return u8aConcat(...head)
 }
 
+// the wire format is bare lowercase hex; the official verifier rejects a 0x prefix, so this one
+// does too rather than accepting two spellings of the same proof
 const hexField = (v, len) => {
   if (typeof v !== 'string') return null
-  const clean = v.startsWith('0x') ? v.slice(2) : v
-  if (!new RegExp(`^[0-9a-fA-F]{${len * 2}}$`).test(clean)) return null
-  return hexToU8a('0x' + clean)
+  if (!new RegExp(`^[0-9a-fA-F]{${len * 2}}$`).test(v)) return null
+  return hexToU8a('0x' + v)
 }
 
 function identityFromWire(w) {

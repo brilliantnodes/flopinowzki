@@ -387,6 +387,18 @@ cooldown          none — spend and the cap are what bind
 | [`CREDITS.md`](CREDITS.md) | attribution and technical contributions |
 | [`LICENSE`](LICENSE) | attribution license |
 
+## Tests
+
+```bash
+npm test            # state/lock suite + differential proof suite
+npm run test:state  # locks, stale pids, atomic state, per-wallet isolation
+npm run test:proof  # proof.mjs compared against the official SDK, case by case
+```
+
+`tests/proof.diff.test.mjs` signs real proofs with generated sr25519 keys and compares this
+repository's verifier against the SDK's own: identical message bytes, identical verdicts on
+eight valid shapes, ten tamperings and three expected-mismatch cases.
+
 ---
 
 <p align="center">

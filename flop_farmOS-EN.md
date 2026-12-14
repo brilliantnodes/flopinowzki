@@ -706,6 +706,10 @@ balance left          : ~200 FLOP
 | 63 | Local counters looked like chain data in `status` | header `settled/all` | now `local settle/all` |
 | 64 | `ready-miners.json` was written to the working directory | a cwd-relative path | written next to the config |
 | 65 | `vouchers` retried a 4xx eight times | retries without looking at the status | 4xx (except 429) stops |
+| 66 | After a crash the wallet stayed locked for up to 6 hours | a dead pid was treated as "possibly recycled" for 6 h | a dead pid is cleared at once; only a live pid expires after 2 h |
+| 67 | The verifier accepted a `0x`-prefixed signature | looser than the SDK | strict hex, same as the official verifier |
+| 68 | `claimMinHours: "2h"` silently became 0 | `Number("2h")` is NaN | a warning is printed |
+| 69 | `shard` defaulted to -1 while the docs say 0 | slicing needs `>= 0` | defaults aligned |
 
 ---
 

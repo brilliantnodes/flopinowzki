@@ -44,7 +44,7 @@ const MAX_TRIES = Math.max(1, Number(cfg.maxTriesPerRound || 3))
 // sharding: several workers must not chase the same cheapest miner. Worker i takes the slice
 // where crc32(miner) % shards == i; a slice thinner than 3 candidates falls back to the full pool
 // so a small pool never leaves a worker idle.
-const SHARD = cfg.shard === undefined || cfg.shard === null ? -1 : Number(cfg.shard)
+const SHARD = cfg.shard === undefined || cfg.shard === null ? 0 : Number(cfg.shard)
 const SHARDS = Number(cfg.shards || 1)
 
 function crc32(str) {

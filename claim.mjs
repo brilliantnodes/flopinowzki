@@ -27,6 +27,9 @@ const GENESIS = cfg.genesis || '0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b
 // no local cooldown by default: the faucet itself rejects with agent_spend_missing or
 // agent_daily_cap, and those are the only real limits (refill = 2x spend, cap 1000 FLOP/24h).
 const MIN_HOURS = Number.isFinite(Number(cfg.claimMinHours)) ? Math.max(0, Number(cfg.claimMinHours)) : 0
+if (cfg.claimMinHours !== undefined && !Number.isFinite(Number(cfg.claimMinHours))) {
+  console.error(`warning: claimMinHours="${cfg.claimMinHours}" is not a number — using 0 (the faucet enforces the real limits)`)
+}
 
 const wallets = cfg.wallets.filter((w) => !only || w.name === only)
 if (!wallets.length) { console.error('no matching wallet in config'); process.exit(1) }

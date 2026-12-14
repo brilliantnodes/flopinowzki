@@ -387,6 +387,18 @@ cooldown          tidak ada — yang mengikat adalah spend dan cap
 | [`CREDITS.md`](CREDITS.md) | atribusi dan daftar kontribusi teknis |
 | [`LICENSE`](LICENSE) | Attribution License |
 
+## Tes
+
+```bash
+npm test            # suite state/lock + suite differential proof
+npm run test:state  # lock, PID mati, state atomik, isolasi per wallet
+npm run test:proof  # proof.mjs dibandingkan dengan SDK resmi, per kasus
+```
+
+`tests/proof.diff.test.mjs` menandatangani proof asli dengan key sr25519 yang dibuat saat tes,
+lalu membandingkan verifier repo ini dengan verifier SDK: byte pesan identik, keputusan identik
+pada delapan bentuk valid, sepuluh pemalsuan, dan tiga kasus salah target.
+
 ---
 
 <p align="center">

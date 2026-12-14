@@ -705,6 +705,10 @@ saldo sisa            : ~200 FLOP
 | 63 | Kolom lokal tampak seperti data chain di `status` | header `settled/all` | jadi `local settle/all` |
 | 64 | `ready-miners.json` ditulis ke folder kerja | path relatif ke cwd | ditulis di folder config |
 | 65 | `vouchers` mengulang error 4xx delapan kali | retry tanpa membedakan status | 4xx (selain 429) berhenti |
+| 66 | Setelah crash, wallet terkunci sampai 6 jam | lock dengan PID mati dianggap "mungkin PID daur ulang" selama <6 jam | PID mati langsung dibersihkan; hanya PID hidup yang basi setelah 2 jam |
+| 67 | Verifier menerima signature ber-`0x` | lebih longgar dari SDK | hex ketat, sama seperti verifier resmi |
+| 68 | `claimMinHours: "2h"` diam-diam jadi 0 | `Number("2h")` = NaN | peringatan dicetak |
+| 69 | `shard` default -1 padahal dokumen bilang 0 | slicing butuh `>= 0` | default disamakan |
 
 ---
 

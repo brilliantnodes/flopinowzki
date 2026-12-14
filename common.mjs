@@ -132,25 +132,39 @@ export function log(w, tag, msg) {
 }
 
 // one instance per wallet folder: a second farm started by hand must not fight the first
+const LOCK_STALE_MS = 2 * 3600e3   // no single operation legitimately holds a lock this long
+
+function readLock(file) {
+  try {
+    const raw = readFileSync(file, 'utf8').trim()
+    if (raw.startsWith('{')) {
+      const j = JSON.parse(raw)
+      return { pid: Number(j.pid) || 0, at: Number(j.at) || 0 }
+    }
+    return { pid: Number(raw) || 0, at: 0 }   // legacy plain-pid lock
+  } catch { return { pid: 0, at: 0 } }
+}
+
 export function takeLock(w, name) {
   const file = join(w.dir, `.${name}-${w.name}.lock`)
-  let pid = 0
-  try { pid = Number(readFileSync(file, 'utf8').trim()) } catch {}
-  if (!pid && existsSync(file)) { try { unlinkSync(file) } catch {} }   // empty/damaged lock: clear it
-  if (pid) {
-    try { process.kill(pid, 0); return false }            // a live owner holds it
-    catch (e) {
-      if (e.code === 'EPERM') return false                // alive, just not ours: leave it alone
-      try {
-        const age = Date.now() - statSync(file).mtimeMs
-        if (age < 6 * 3600e3) return false                // pid may have been recycled: respect it
-        unlinkSync(file)                                  // genuinely stale
-      } catch {}
+  const { pid, at } = readLock(file)
+  if (existsSync(file)) {
+    if (!pid) {
+      try { unlinkSync(file) } catch {}                 // empty or damaged: clear it
+    } else {
+      let alive = true
+      try { process.kill(pid, 0) } catch (e) { if (e.code === 'EPERM') alive = true; else alive = false }
+      // a dead pid is a crashed owner: clear it at once, otherwise a crash locks the wallet for
+      // hours. A live pid is respected, unless the lock is older than any real operation — then it
+      // is a recycled pid and the lock is stale.
+      const age = Date.now() - (at || statSync(file).mtimeMs)
+      if (alive && age < LOCK_STALE_MS) return false
+      try { unlinkSync(file) } catch {}
     }
   }
   try {
     // 'wx' = create exclusively: two processes starting at the same instant cannot both win
-    writeFileSync(file, String(process.pid), { flag: 'wx' })
+    writeFileSync(file, JSON.stringify({ pid: process.pid, at: Date.now() }), { flag: 'wx' })
     return true
   } catch { return false }
 }
@@ -160,7 +174,7 @@ export function dropLock(w, name) {
   // second process while the first is still working
   const file = join(w.dir, `.${name}-${w.name}.lock`)
   try {
-    if (Number(readFileSync(file, 'utf8').trim()) === process.pid) unlinkSync(file)
+    if (readLock(file).pid === process.pid) unlinkSync(file)
   } catch {}
 }
 
