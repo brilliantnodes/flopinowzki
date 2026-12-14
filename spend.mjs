@@ -34,6 +34,9 @@ const TOKENS = Number(cfg.tokens || 1024)
 const TIMEOUT = Number(cfg.sessionTimeout || 600)
 const RPC = cfg.rpc || 'wss://testnet.flop.network'
 const PAUSE = Number(cfg.pauseSeconds || 30)
+// one round must NOT keep opening sessions until the pool is exhausted: every attempt pays a fee
+// even when the miner never produces compute, so a round is capped (default 3 tries)
+const MAX_TRIES = Math.max(1, Number(cfg.maxTriesPerRound || 3))
 // sharding: several workers must not chase the same cheapest miner. Worker i takes the slice
 // where crc32(miner) % shards == i; a slice thinner than 3 candidates falls back to the full pool
 // so a small pool never leaves a worker idle.
@@ -108,12 +111,14 @@ const PROMPTS = [
 ]
 
 async function spendOne(w) {
+  roundTries = 0
   const st = readState(w, 'spend')
   const fails = st.fails || {}
   const models = AUTO ? await discoverModels(w) : MODEL_CFG
   if (!models.length) { log(w, 'spend', 'no model currently has a live worker'); return false }
   log(w, 'spend', `model order: ${models.join(' -> ')}`)
   for (const model of models) {
+    if (roundTries >= MAX_TRIES) { log(w, 'spend', `round cap reached (${MAX_TRIES} tries) — stopping here`); break }
     const cat = await catalog(w, model)
     const usable = cat.filter((m) => (fails[`${model}:${m.miner}`] || 0) < 2)
     let pool = usable
@@ -151,8 +156,15 @@ async function discoverModels(w) {
   return scored.slice(0, 4).map((s) => s.model)
 }
 
+let roundTries = 0   // attempts made in this round, across all models
+
 async function tryModel(w, model, usable, fails) {
+  // the counters live in this function's own state read: reading it in spendOne and using it here
+  // threw ReferenceError after every session, which killed the worker before it could record a
+  // strike or a settle
+  const st = readState(w, 'spend')
   for (const m of usable.slice(0, 12)) {
+    if (roundTries >= MAX_TRIES) break   // the cap is reported once, by spendOne
     if (!(await ready(w, m))) { log(w, 'spend', `skip ${m.endpoint} — no live proof/offer`); continue }
     const escrow = Math.max(ESCROW, m.floor)
     log(w, 'spend', `session on ${m.endpoint} escrow ${escrow} (floor ${m.floor}) tokens ${TOKENS}`)
@@ -165,7 +177,17 @@ async function tryModel(w, model, usable, fails) {
     ], { FLOP_KEY_PASSWORD: password(w) }, (TIMEOUT + 300) * 1000, (line) => {
       if (/settle|channel|error|timeout/i.test(line)) log(w, 'spend', '  ' + line.trim().slice(0, 200))
     })
-    const settled = /cooperative|settled/i.test(r.out) && /"channel"/.test(r.out)
+    roundTries++
+    // session.mjs prints one JSON object per outcome. The old check looked for a literal "channel"
+    // key, which the child never emits (it prints channelId), so every session counted as a failure
+    // and every miner was struck out for succeeding.
+    let result = null
+    for (const line of r.out.split('\n').reverse()) {
+      const t = line.trim()
+      if (!t.startsWith('{')) continue
+      try { result = JSON.parse(t); break } catch { /* keep looking */ }
+    }
+    const settled = Boolean(result && result.ok && (result.settlement || /cooperative|settled/i.test(String(result.state || ''))))
     const key = `${model}:${m.miner}`
     fails[key] = settled ? 0 : (fails[key] || 0) + 1
     st.fails = fails

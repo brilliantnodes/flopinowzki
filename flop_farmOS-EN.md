@@ -674,6 +674,11 @@ balance left          : ~200 FLOP
 | 31 | `session.mjs` wrote state to `$FLOP_STATE/state` | an absolute developer path; on any other machine `mkdirSync` fails and the session aborts | state lives beside the script, overridable with `FLOP_STATE` |
 | 32 | `scan.mjs` / `models.mjs` failed entirely with no wallet in config | `wallets[0]` undefined → every probe threw | proxy-less stub; scanning works before a wallet exists |
 | 33 | `finalize` was never called although it is documented | call map only `pendingAck`→`expireForceOpen`, everything else `timeout` | `forcePending`→`finalize`, `pendingAck`→`expireForceOpen` |
+| 34 | `spend.mjs` died with `ReferenceError: st` after every session | `st` was declared in `spendOne` and used in `tryModel` | state is read inside the function that writes it |
+| 35 | Every session counted as a failure even when it settled | detection looked for `/"channel"/` while the child prints `channelId` | the child's JSON is parsed; `ok` + `settlement`/`state` are checked |
+| 36 | One round opened up to 12 sessions | the cap was counted per model, not per round | `maxTriesPerRound` (default 3) enforced at round level |
+| 37 | After `transfer_failed` claiming stalled forever | the dead receipt was stored and re-polled | receipt cleared + nonce rotated |
+| 38 | An accepted `202` claim was lost on restart | the stored receipt was never resumed | the saved receipt is polled first |
 
 ---
 

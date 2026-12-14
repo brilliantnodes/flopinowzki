@@ -115,6 +115,7 @@ node farm.mjs --config config.json
 | `tokens` | `1024` | token output per sesi; 1024 adalah plafon jaringan |
 | `sessionTimeout` | `1800` | detik menunggu settle sebelum menyerah |
 | `pauseSeconds` | `30` | jeda antar putaran |
+| `maxTriesPerRound` | `3` | jumlah sesi yang boleh dibuka dalam satu putaran sebelum berhenti — tiap percobaan tetap bayar fee |
 | `reclaimSeconds` | `300` | seberapa sering `reclaim.mjs` menyapu |
 | `claimMinHours` | `0` | cooldown lokal. **0 = biar server yang menentukan** |
 | `shards` / `shard` | `1` / `0` | bagi kandidat miner antar worker agar tidak berebut miner termurah yang sama |

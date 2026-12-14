@@ -45,6 +45,37 @@ function sign(address, nonce) {
   return w.sign(`flop-faucet-agent/v1|${GENESIS}|${address}|${nonce}`)
 }
 
+async function pollReceipt(w, st) {
+  // a receipt is the only handle on an accepted claim: poll it until it resolves, and if the
+  // faucet side failed, drop it so the next cycle is not stuck re-polling a dead receipt
+  for (let i = 0; i < 40 && st.receipt; i++) {
+    let pr
+    try {
+      pr = await proxiedFetch(w, `${FAUCET}/v1/testnet/agent-claims/status?receipt=${encodeURIComponent(st.receipt)}`,
+        { headers: { authorization: `Bearer ${st.receipt}` }, timeoutMs: 25000 })
+    } catch { await sleep(15000); continue }
+    const pj = await pr.json().catch(() => ({}))
+    const status = String(pj.status || '')
+    if (/included|finalized/i.test(status)) {
+      log(w, 'claim', `finalized tx=${pj.txHash || pj.tx_hash || ''}`)
+      st.lastClaim = Date.now()
+      st.nonce = null
+      st.receipt = null
+      writeState(w, 'claim', st)
+      return 'granted'
+    }
+    if (/transfer_failed/i.test(status)) {
+      log(w, 'claim', 'transfer_failed — dead receipt cleared, fresh nonce for the next cycle')
+      st.receipt = null
+      st.nonce = String(Date.now()) + String(Math.floor(Math.random() * 900) + 100)
+      writeState(w, 'claim', st)
+      return 'failed'
+    }
+    await sleep(20000)
+  }
+  return 'pending'
+}
+
 async function claimOnce(w) {
   const st = readState(w, 'claim')
   const last = Number(st.lastClaim || 0)
@@ -55,6 +86,13 @@ async function claimOnce(w) {
   if (!st.nonce) {
     st.nonce = String(Date.now())
     writeState(w, 'claim', st)
+  }
+
+  // a receipt from a previous run may still be pending: check it before asking for a new grant,
+  // otherwise a restart orphans an accepted claim forever
+  if (st.receipt) {
+    const done = await pollReceipt(w, st)
+    if (done === 'granted' || done === 'failed') return done === 'granted' ? 'granted' : 'error'
   }
   const body = JSON.stringify({ address: w.address, nonce: st.nonce, signature: sign(w.address, st.nonce), async: true })
   let r
@@ -70,30 +108,14 @@ async function claimOnce(w) {
   let j = {}
   try { j = JSON.parse(text) } catch {}
   if (r.status === 200 || r.status === 202) {
-    log(w, 'claim', `${r.status} ${j.status || 'accepted'} receipt=${(j.receipt || '').slice(0, 18)}`)
     const receipt = j.receipt || j.receiptId || st.receipt
-    for (let i = 0; i < 40 && receipt; i++) {
-      const wait = Number(r.headers.get('retry-after') || j.retryAfterSeconds || 20)
-      await sleep(Math.min(wait, 60) * 1000)
-      let pr
-      try {
-        pr = await proxiedFetch(w, `${FAUCET}/v1/testnet/agent-claims/status?receipt=${encodeURIComponent(receipt)}`,
-          { headers: { authorization: `Bearer ${receipt}` }, timeoutMs: 25000 })
-      } catch { continue }
-      const pj = await pr.json().catch(() => ({}))
-      if (/included|finalized/i.test(pj.status || '')) {
-        log(w, 'claim', `finalized tx=${(pj.txHash || pj.tx_hash || '')}`)
-        st.lastClaim = Date.now(); st.nonce = null; st.receipt = null
-        writeState(w, 'claim', st)
-        return 'granted'
-      }
-      if (/transfer_failed/i.test(pj.status || '')) {
-        log(w, 'claim', 'transfer_failed — faucet side, will retry later')
-        break
-      }
-    }
+    log(w, 'claim', `${r.status} ${j.status || 'accepted'} receipt=${(receipt || '').slice(0, 18)}`)
+    if (!receipt) { log(w, 'claim', 'accepted without a receipt — will retry'); return 'retry' }
     st.receipt = receipt
     writeState(w, 'claim', st)
+    const res = await pollReceipt(w, st)
+    if (res === 'granted') return 'granted'
+    if (res === 'failed') return 'error'
     log(w, 'claim', 'accepted but not finalized yet — will re-poll next cycle')
     return 'pending'
   }

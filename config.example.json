@@ -1,13 +1,21 @@
 {
   "rpc": "wss://testnet.flop.network",
   "faucet": "https://faucet.flop.network",
-  "models": ["auto"],
-  "modelRank": ["32b", "14b", "8b", "4b"],
+  "models": [
+    "auto"
+  ],
+  "modelRank": [
+    "32b",
+    "14b",
+    "8b",
+    "4b"
+  ],
   "escrow": 10,
   "escrowMax": 10,
   "tokens": 1024,
   "sessionTimeout": 1800,
   "pauseSeconds": 30,
+  "maxTriesPerRound": 3,
   "reclaimSeconds": 300,
   "claimMinHours": 0,
   "shards": 1,

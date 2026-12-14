@@ -673,6 +673,11 @@ saldo sisa            : ~200 FLOP
 | 31 | `session.mjs` menulis state ke `$FLOP_STATE/state` | path absolut mesin pengembang; di PC lain `mkdirSync` gagal → sesi batal | state di samping script, bisa dioverride `FLOP_STATE` |
 | 32 | `scan.mjs` / `models.mjs` gagal total tanpa wallet di config | `wallets[0]` undefined → setiap probe error | stub proxy-less; scan jalan sebelum wallet ada |
 | 33 | `finalize` tidak pernah dipanggil walau didokumentasikan | peta call hanya `pendingAck`→`expireForceOpen`, sisanya `timeout` | `forcePending`→`finalize`, `pendingAck`→`expireForceOpen` |
+| 34 | Tiap sesi selesai, `spend.mjs` mati `ReferenceError: st` | `st` dideklarasi di `spendOne`, dipakai di `tryModel` | state dibaca di fungsi yang memakainya |
+| 35 | Semua sesi dihitung gagal walau settle | deteksi memakai `/"channel"/` padahal anak mencetak `channelId` | JSON anak diparse, `ok` + `settlement`/`state` diperiksa |
+| 36 | Satu putaran membuka sampai 12 sesi | cap dihitung per model, bukan per putaran | `maxTriesPerRound` (default 3) di level putaran |
+| 37 | Setelah `transfer_failed`, claim macet selamanya | receipt mati disimpan dan di-poll ulang terus | receipt dihapus + nonce dirotasi |
+| 38 | Claim yang sudah di-`202` hilang saat restart | receipt tidak di-resume di awal siklus | receipt tersimpan di-poll lebih dulu |
 
 ---
 

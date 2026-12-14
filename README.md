@@ -115,6 +115,7 @@ node farm.mjs --config config.json
 | `tokens` | `1024` | output tokens per session; 1024 is the network ceiling |
 | `sessionTimeout` | `1800` | seconds to wait for settlement before giving up |
 | `pauseSeconds` | `30` | delay between rounds |
+| `maxTriesPerRound` | `3` | sessions a single round may open before it stops — every attempt pays a fee |
 | `reclaimSeconds` | `300` | how often `reclaim.mjs` sweeps |
 | `claimMinHours` | `0` | local cooldown. **0 = leave it to the server**, the only authority |
 | `shards` / `shard` | `1` / `0` | split miner candidates between workers so they stop chasing the same cheapest miner |
