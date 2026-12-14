@@ -40,7 +40,11 @@ const children = new Set()
 const strikes = {}
 
 function start(j) {
-  const p = spawn(process.execPath, [join(HERE, j.file), '--config', CONFIG, ...j.extra], { stdio: 'inherit' })
+  // detached puts each worker in its own process group so a kill -9 of the supervisor can still
+  // take the children down instead of leaving orphans to claim and spend on their own
+  const p = spawn(process.execPath, [join(HERE, j.file), '--config', CONFIG, ...j.extra],
+    { stdio: 'inherit', detached: process.platform !== 'win32' })
+  p.on('error', (e) => console.log(`${stamp()} farm: ${j.name} failed to spawn — ${e.message}`))
   children.add(p)
   p.on('exit', (code) => {
     children.delete(p)
@@ -55,9 +59,14 @@ function start(j) {
 
 for (const j of jobs) start(j)
 
+function killAll(signal) {
+  for (const c of children) {
+    try { if (process.platform === 'win32') c.kill(signal); else process.kill(-c.pid, signal) } catch {}
+  }
+}
 const stop = () => {
-  for (const c of children) { try { c.kill('SIGTERM') } catch {} }
-  setTimeout(() => { for (const c of children) { try { c.kill('SIGKILL') } catch {} } process.exit(0) }, 3000).unref()
+  killAll('SIGTERM')
+  setTimeout(() => { killAll('SIGKILL'); process.exit(0) }, 3000).unref()
 }
 process.on('SIGINT', stop)
 process.on('SIGTERM', stop)

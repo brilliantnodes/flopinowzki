@@ -679,6 +679,18 @@ balance left          : ~200 FLOP
 | 36 | One round opened up to 12 sessions | the cap was counted per model, not per round | `maxTriesPerRound` (default 3) enforced at round level |
 | 37 | After `transfer_failed` claiming stalled forever | the dead receipt was stored and re-polled | receipt cleared + nonce rotated |
 | 38 | An accepted `202` claim was lost on restart | the stored receipt was never resumed | the saved receipt is polled first |
+| 39 | Claim had no lock: two claimers collided on the same nonce | `takeLock` was never called in `claim.mjs` | per-wallet lock, released only by its owner |
+| 40 | Multi-wallet configs in one folder shared state, logs and locks | wallet identity was the keystore's directory | file names carry the wallet name |
+| 41 | A body-read timeout killed the whole process | `r.text()` sat outside the `try` | wrapped |
+| 42 | `Retry-After` as an HTTP date → `NaN` → a poll every 1 ms | `Number(header)` | parser for seconds and dates, 5 s floor |
+| 43 | The proxy could be skipped when two requests raced | "tried" flag set before `await import` | shared promise + one agent per URL |
+| 44 | `run()` had no `error` listener → the farm died | a failed spawn emits `error`, never `exit` | `p.on('error')` settles the promise |
+| 45 | A live owner's lock could be stolen (EPERM) and no lock ever expired | `kill(pid,0)` EPERM treated as dead | EPERM means alive; only >6 h counts as stale |
+| 46 | `settling` was never finalised | the state map used a `forcePending` state that does not exist | `settling` → `finalize` after `challengeEnd` |
+| 47 | The `pendingAck` deadline came from the wrong field | `openedAt + maxDuration` | `state.pendingAck.ackDeadline` |
+| 48 | `status.mjs` printed 0 vouchers for a wallet that has them | only one instrument id was read | two ids + indexer fallback |
+| 49 | `--concurrency abc` / `--probe abc` produced an empty scan and overwrote a good result | `Number()` without validation | fall back to the default, keep the old file |
+| 50 | A mistyped address read as "0 vouchers" | no ss58 validation | validate before the request |
 
 ---
 

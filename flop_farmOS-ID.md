@@ -678,6 +678,18 @@ saldo sisa            : ~200 FLOP
 | 36 | Satu putaran membuka sampai 12 sesi | cap dihitung per model, bukan per putaran | `maxTriesPerRound` (default 3) di level putaran |
 | 37 | Setelah `transfer_failed`, claim macet selamanya | receipt mati disimpan dan di-poll ulang terus | receipt dihapus + nonce dirotasi |
 | 38 | Claim yang sudah di-`202` hilang saat restart | receipt tidak di-resume di awal siklus | receipt tersimpan di-poll lebih dulu |
+| 39 | Claim tanpa lock: dua claimer menabrak nonce yang sama | tidak ada `takeLock` di `claim.mjs` | lock per wallet, `dropLock` hanya oleh pemilik |
+| 40 | Multi-wallet di satu folder berbagi state/log/lock | identitas wallet = folder keystore | nama file memuat nama wallet |
+| 41 | Body response timeout → seluruh proses mati | `r.text()` di luar `try` | dibungkus |
+| 42 | `Retry-After` berupa tanggal → `NaN` → poll tiap 1 ms | `Number(header)` | parser detik/tanggal + lantai 5 s |
+| 43 | Proxy bisa terlewat saat dua request bersamaan | flag "tried" di-set sebelum `await import` | promise dibagi + agent di-cache per URL |
+| 44 | `run()` tanpa listener `error` → farm mati total | spawn gagal (ENOENT/EMFILE) melempar event | `p.on('error')` menutup promise |
+| 45 | Lock bisa direbut dari proses hidup (EPERM) dan tidak pernah kedaluwarsa | `kill(pid,0)` EPERM dianggap mati | EPERM = hidup; lock >6 jam baru dianggap basi |
+| 46 | `settling` tidak pernah di-finalize | peta state memakai `forcePending` yang tidak ada | `settling` → `finalize` setelah `challengeEnd` |
+| 47 | Deadline `pendingAck` dihitung dari field yang salah | memakai `openedAt + maxDuration` | memakai `state.pendingAck.ackDeadline` |
+| 48 | `status.mjs` mencetak 0 voucher untuk wallet yang punya voucher | hanya satu id instrumen dibaca | dua instrumen + fallback indexer |
+| 49 | `--concurrency abc` / `--probe abc` membuat scan kosong dan menimpa hasil bagus | `Number()` tanpa validasi | fallback ke default, file lama dipertahankan |
+| 50 | Alamat salah → "0 voucher" dengan yakin | tanpa validasi ss58 | alamat divalidasi sebelum request |
 
 ---
 

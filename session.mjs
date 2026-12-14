@@ -71,7 +71,6 @@ if (DEBUG) {
 }
 
 const out = (o) => console.log(JSON.stringify(o))
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 function decodeChannel(raw) {
   if (!raw || raw.isNone) return null
@@ -152,10 +151,14 @@ async function main() {
             }
           : {}),
       })
-      const result = await Promise.race([
-        run,
-        sleep(timeoutMs).then(() => ({ __timeout: true })),
-      ])
+      // the losing side of the race keeps the event loop alive for the whole timeout, which held
+      // the wallet lock far past the work; clear it explicitly
+      let raceTimer = null
+      const timeoutSide = new Promise((resolve) => {
+        raceTimer = setTimeout(() => resolve({ __timeout: true }), timeoutMs)
+      })
+      const result = await Promise.race([run, timeoutSide])
+      if (raceTimer) clearTimeout(raceTimer)
       const after = (await api.query.system.account(account.address)).data.free.toBigInt()
       if (result && result.__timeout) {
         const id = prepared?.channelId || null
@@ -170,14 +173,18 @@ async function main() {
         return
       }
       const channel = result?.channel || {}
+      // the SDK returns channelId at the top level; the old code looked for a nested object
+      const settledInfo = result?.settlement || null
       out({
         ok: true, mode: 'session', ms: Date.now() - started,
         miner, endpoint, model, escrowFlop: escrow, maxTokens, feeCeiling, via, feeAtOpen: feeAt,
-        channelId: channel.id || channel.channelId || prepared?.channelId || null,
+        channelId: result?.channelId || channel.id || channel.channelId || prepared?.channelId || null,
         state: channel.state || null,
         spentFlop: Number(before - after) / 1e18,
-        settlement: result?.settlement || null,
-        receipt: result?.receipt || null,
+        settlement: settledInfo,
+        gn: settledInfo?.aggregateGn ?? null,
+        minerPaid: settledInfo?.minerPaid ?? null,
+        receipts: Array.isArray(result?.receipts) ? result.receipts.length : null,
         reply: typeof result?.reply === 'string' ? result.reply.slice(0, 160) : undefined,
       })
     } catch (err) {

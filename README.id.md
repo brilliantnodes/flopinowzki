@@ -196,16 +196,14 @@ Jalur claim diuji ke mock faucet yang **memverifikasi tanda tangan secara indepe
 
 ### 2 · Memilih miner
 
-Tiga gate. Semua harus lulus, kalau tidak sesi tidak dibuka:
+Dua probe. Semua harus lulus, kalau tidak sesi tidak dibuka:
 
 ```
-1. LIVE OFFER   ada signed offer dan belum kedaluwarsa
-2. PROOF        /session/info-proof mengembalikan genesis testnet, ready != false,
-                dan slug model yang diminta
-3. SLOT         /session/offer mengembalikan 200
+1. PROOF        /session/info-proof hidup (genesis, ready, model)
+2. SLOT         /session/offer mengembalikan 200
 ```
 
-Membuka sesi tetap membayar fee walau worker tidak menghasilkan compute, jadi miner yang gagal satu gate dilewati, bukan dicoba.
+Membuka sesi tetap membayar fee walau worker tidak menghasilkan compute, jadi miner yang gagal satu probe dilewati, bukan dicoba.
 
 Kandidat diambil dari lima direktori, dideduplikasi per **(miner, model)**, lalu disaring:
 
@@ -253,8 +251,8 @@ Semua angka di bawah berasal dari pembacaan chain dan log nyata.
 
 | Metrik | Nilai |
 |---|---|
-| Fee open pada multiplier 50–60× | 0,45–0,70 FLOP |
-| Fee open pada multiplier 85–99× | 0,73–0,90 FLOP |
+| Fee open pada multiplier 50–60× | 0,60–0,73 FLOP (fee = 0,0121 × multiplier) |
+| Fee open pada multiplier 85–99× | 1,03–1,20 FLOP |
 | Fee settle | ~0,44 FLOP |
 | Tingkat settle, `sessionTimeout 600` | 52% |
 | Tingkat settle, `sessionTimeout 1200` | **74%** |
@@ -342,7 +340,7 @@ cooldown          tidak ada — yang mengikat adalah spend dan cap
 | `vouchers.mjs` | stream voucher on-chain: mints, total unit, mint terakhir |
 | `scan.mjs` | scan penuh direktori dengan probe dua gate |
 | `models.mjs` | ketersediaan per model dengan probe paralel |
-| `common.mjs` | config, log, lock, proxy fetch, proses anak, error ramah |
+| `common.mjs` | config, state per wallet (`state-<wallet>-<kind>.json`), log (`<wallet>-<tag>.log`), lock, proxy fetch, proses anak, error ramah |
 
 ---
 

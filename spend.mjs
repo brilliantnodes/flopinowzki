@@ -24,14 +24,17 @@ const cfg = loadConfig(flag('config', 'config.json'))
 const rounds = Number(flag('rounds', '0'))
 const DRY = args.includes('--dry-run')
 const only = flag('wallet', '')
-const MODEL_CFG = cfg.models && cfg.models.length ? cfg.models : [cfg.model || 'qwen/qwen3-32b-fp8']
+// a string in "models" is a single choice, not a crash: models.join used to throw
+const MODEL_CFG = Array.isArray(cfg.models) && cfg.models.length
+  ? cfg.models
+  : [cfg.models || cfg.model || 'auto']
 // "auto" = ask the directories which models have a live worker right now, best score first
 const AUTO = MODEL_CFG.length === 1 && /^auto$/i.test(String(MODEL_CFG[0]))
-const MODEL_RANK = cfg.modelRank || ['32b', '14b', '8b']
-const ESCROW = Number(cfg.escrow || 2)
-const ESCROW_MAX = Number(cfg.escrowMax || ESCROW + 1)
+const MODEL_RANK = cfg.modelRank || ['32b', '14b', '8b', '4b']
+const ESCROW = Number(cfg.escrow || 10)
+const ESCROW_MAX = Number(cfg.escrowMax || 10)
 const TOKENS = Number(cfg.tokens || 1024)
-const TIMEOUT = Number(cfg.sessionTimeout || 600)
+const TIMEOUT = Number(cfg.sessionTimeout || 1800)
 const RPC = cfg.rpc || 'wss://testnet.flop.network'
 const PAUSE = Number(cfg.pauseSeconds || 30)
 // one round must NOT keep opening sessions until the pool is exhausted: every attempt pays a fee
@@ -53,6 +56,10 @@ function crc32(str) {
   return (c ^ -1) >>> 0
 }
 const wallets = cfg.wallets.filter((w) => !only || w.name === only)
+if (!wallets.length) {
+  console.error(only ? `no wallet named "${only}" in config` : 'no wallets in config')
+  process.exit(1)
+}
 
 const DIRS = cfg.directories || [
   'https://flopmesh.com/api/miners',
@@ -166,7 +173,8 @@ async function tryModel(w, model, usable, fails) {
   for (const m of usable.slice(0, 12)) {
     if (roundTries >= MAX_TRIES) break   // the cap is reported once, by spendOne
     if (!(await ready(w, m))) { log(w, 'spend', `skip ${m.endpoint} — no live proof/offer`); continue }
-    const escrow = Math.max(ESCROW, m.floor)
+    // the documented ceiling must be enforced here too, not only as a candidate filter
+    const escrow = Math.min(ESCROW_MAX, Math.max(ESCROW, Number.isFinite(m.floor) ? m.floor : ESCROW))
     log(w, 'spend', `session on ${m.endpoint} escrow ${escrow} (floor ${m.floor}) tokens ${TOKENS}`)
     const prompt = cfg.prompt || PROMPTS[Math.floor(Math.random() * PROMPTS.length)]
     const r = await run(process.execPath, [join(HERE, 'session.mjs'),

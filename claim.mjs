@@ -15,7 +15,7 @@
 import { readFileSync } from 'node:fs'
 import { Keyring } from '@polkadot/keyring'
 import { cryptoWaitReady } from '@polkadot/util-crypto'
-import { loadConfig, password, log, proxiedFetch, readState, writeState, sleep } from './common.mjs'
+import { loadConfig, password, log, proxiedFetch, readState, writeState, sleep, takeLock, dropLock } from './common.mjs'
 
 const args = process.argv.slice(2)
 const flag = (n, d) => { const i = args.indexOf('--' + n); return i >= 0 ? args[i + 1] : d }
@@ -26,7 +26,7 @@ const FAUCET = (cfg.faucet || 'https://faucet.flop.network').replace(/\/$/, '')
 const GENESIS = cfg.genesis || '0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800'
 // no local cooldown by default: the faucet itself rejects with agent_spend_missing or
 // agent_daily_cap, and those are the only real limits (refill = 2x spend, cap 1000 FLOP/24h).
-const MIN_HOURS = Number(cfg.claimMinHours ?? 0)
+const MIN_HOURS = Number.isFinite(Number(cfg.claimMinHours)) ? Math.max(0, Number(cfg.claimMinHours)) : 0
 
 const wallets = cfg.wallets.filter((w) => !only || w.name === only)
 if (!wallets.length) { console.error('no matching wallet in config'); process.exit(1) }
@@ -34,15 +34,31 @@ if (!wallets.length) { console.error('no matching wallet in config'); process.ex
 await cryptoWaitReady()
 const kr = new Keyring({ type: 'ed25519', ss58Format: 42 })
 for (const w of wallets) {
-  const pair = kr.addFromJson(JSON.parse(readFileSync(w.keystore, 'utf8')))
-  pair.decodePkcs8(password(w))
-  w.address = pair.address
-  w.sign = (msg) => '0x' + Buffer.from(pair.sign(Buffer.from(msg, 'utf8'))).toString('hex')
+  // one unreadable keystore must not stop the other wallets
+  try {
+    const pair = kr.addFromJson(JSON.parse(readFileSync(w.keystore, 'utf8')))
+    pair.decodePkcs8(password(w))
+    w.address = pair.address
+    w.sign = (msg) => '0x' + Buffer.from(pair.sign(Buffer.from(msg, 'utf8'))).toString('hex')
+  } catch (e) {
+    log(w, 'claim', `keystore unusable: ${String(e && e.message || e).slice(0, 100)}`)
+  }
 }
+const usable = wallets.filter((w) => w.address)
 
 function sign(address, nonce) {
   const w = wallets.find((x) => x.address === address)
   return w.sign(`flop-faucet-agent/v1|${GENESIS}|${address}|${nonce}`)
+}
+
+function retryAfter(res, fallback) {
+  const raw = res && res.headers ? res.headers.get('retry-after') : null
+  if (!raw) return fallback
+  const n = Number(raw)
+  if (Number.isFinite(n) && n >= 0) return Math.min(n, 120)
+  const at = Date.parse(raw)                     // "Wed, 21 Oct 2015 07:28:00 GMT"
+  if (Number.isFinite(at)) return Math.max(1, Math.min((at - Date.now()) / 1000, 120))
+  return fallback
 }
 
 async function pollReceipt(w, st) {
@@ -56,6 +72,7 @@ async function pollReceipt(w, st) {
     } catch { await sleep(15000); continue }
     const pj = await pr.json().catch(() => ({}))
     const status = String(pj.status || '')
+    const waitSeconds = Math.max(5, retryAfter(pr, 20))
     if (/included|finalized/i.test(status)) {
       log(w, 'claim', `finalized tx=${pj.txHash || pj.tx_hash || ''}`)
       st.lastClaim = Date.now()
@@ -71,7 +88,7 @@ async function pollReceipt(w, st) {
       writeState(w, 'claim', st)
       return 'failed'
     }
-    await sleep(20000)
+    await sleep(waitSeconds * 1000)
   }
   return 'pending'
 }
@@ -104,10 +121,19 @@ async function claimOnce(w) {
     log(w, 'claim', `network error: ${e.message} — same nonce, retry next minute`)
     return 'retry'
   }
-  const text = await r.text()
+  let text = ''
   let j = {}
-  try { j = JSON.parse(text) } catch {}
+  try {
+    text = await r.text()
+    j = JSON.parse(text)
+  } catch { /* a body that times out mid-read is not a claim result */ }
   if (r.status === 200 || r.status === 202) {
+    if (r.status === 200 && !j.receipt && !j.receiptId) {
+      st.lastClaim = Date.now(); st.nonce = null; st.receipt = null
+      writeState(w, 'claim', st)
+      log(w, 'claim', `200 granted tx=${j.txHash || j.tx_hash || '?'}`)
+      return 'granted'
+    }
     const receipt = j.receipt || j.receiptId || st.receipt
     log(w, 'claim', `${r.status} ${j.status || 'accepted'} receipt=${(receipt || '').slice(0, 18)}`)
     if (!receipt) { log(w, 'claim', 'accepted without a receipt — will retry'); return 'retry' }
@@ -143,25 +169,33 @@ async function claimOnce(w) {
 // measured: a 60 s retry never caught a grant in 105 attempts; 7-12 s with jitter caught it
 // on the 8th. The payload is identical, so retrying fast cannot double-pay.
 const FAST = [7, 9, 12]
-let streak = 0
+const state = new Map(usable.map((w) => [w.name, { streak: 0, until: 0 }]))
 
 do {
-  let wait = 20
-  for (const w of wallets) {
-    const r = await claimOnce(w)
-    if (r === 'granted') {
-      streak = 0
-      wait = 180                       // a grant needs a settle before the next one counts
-    } else if (r === 'pause') {
-      wait = 1800                      // spend_missing / daily_cap: stop hammering
-      streak = 0
-    } else if (r === 'retry') {
-      streak++
-      wait = FAST[Math.min(streak - 1, FAST.length - 1)] + Math.random() * 3
+  let next = 20
+  for (const w of usable) {
+    const st = state.get(w.name)
+    if (Date.now() < st.until) { next = Math.min(next, Math.max(1, (st.until - Date.now()) / 1000)); continue }
+    let r
+    try {
+      if (!takeLock(w, 'claim')) { log(w, 'claim', 'another claim is running for this wallet — skip'); continue }
+      try { r = await claimOnce(w) } finally { dropLock(w, 'claim') }
+    } catch (e) {
+      log(w, 'claim', `unexpected: ${String(e && e.message || e).slice(0, 120)}`)
+      r = 'error'
+    }
+    if (r === 'granted') { st.streak = 0; st.until = Date.now() + 180e3 }
+    else if (r === 'pause') { st.streak = 0; st.until = Date.now() + 1800e3 }
+    else if (r === 'retry') {
+      st.streak++
+      const wait = FAST[Math.min(st.streak - 1, FAST.length - 1)] + Math.random() * 3
+      st.until = Date.now() + wait * 1000
+      next = Math.min(next, wait)
     } else {
-      streak = 0
+      st.streak = 0
+      st.until = Date.now() + 20e3
     }
   }
   if (ONCE) break
-  await sleep(wait * 1000)
+  await sleep(Math.max(1, next) * 1000)
 } while (true)

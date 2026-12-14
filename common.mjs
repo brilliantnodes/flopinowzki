@@ -125,7 +125,7 @@ export function log(w, tag, msg) {
   try {
     const dir = join(w.dir, 'logs')
     mkdirSync(dir, { recursive: true })
-    const file = join(dir, `${tag}.log`)
+    const file = join(dir, `${w.name}-${tag}.log`)
     rotate(file)
     appendFileSync(file, line + '\n')
   } catch { /* a log that cannot be written must not stop the work */ }
@@ -133,13 +133,20 @@ export function log(w, tag, msg) {
 
 // one instance per wallet folder: a second farm started by hand must not fight the first
 export function takeLock(w, name) {
-  const file = join(w.dir, `.${name}.lock`)
+  const file = join(w.dir, `.${name}-${w.name}.lock`)
   let pid = 0
   try { pid = Number(readFileSync(file, 'utf8').trim()) } catch {}
   if (!pid && existsSync(file)) { try { unlinkSync(file) } catch {} }   // empty/damaged lock: clear it
   if (pid) {
     try { process.kill(pid, 0); return false }            // a live owner holds it
-    catch { try { unlinkSync(file) } catch {} }           // stale: the owner is gone, clear it
+    catch (e) {
+      if (e.code === 'EPERM') return false                // alive, just not ours: leave it alone
+      try {
+        const age = Date.now() - statSync(file).mtimeMs
+        if (age < 6 * 3600e3) return false                // pid may have been recycled: respect it
+        unlinkSync(file)                                  // genuinely stale
+      } catch {}
+    }
   }
   try {
     // 'wx' = create exclusively: two processes starting at the same instant cannot both win
@@ -149,24 +156,44 @@ export function takeLock(w, name) {
 }
 
 export function dropLock(w, name) {
-  try { unlinkSync(join(w.dir, `.${name}.lock`)) } catch {}
+  // only the owner may delete the lock: a non-owner dropping it would hand the wallet to a
+  // second process while the first is still working
+  const file = join(w.dir, `.${name}-${w.name}.lock`)
+  try {
+    if (Number(readFileSync(file, 'utf8').trim()) === process.pid) unlinkSync(file)
+  } catch {}
 }
 
 // undici ships with Node 20+; a ProxyAgent lets one wallet sit on another connection.
 let ProxyAgent = null
-let proxyTried = false
+let proxyLoad = null          // a promise, so concurrent callers wait for the same import
+const agentCache = new Map()  // one dispatcher per proxy URL, closed when the process exits
 async function ensureProxy() {
-  if (proxyTried) return
-  proxyTried = true
-  try { ({ ProxyAgent } = await import('undici')) } catch { ProxyAgent = null }
+  if (ProxyAgent) return true
+  if (!proxyLoad) {
+    proxyLoad = import('undici')
+      .then((m) => { ProxyAgent = m.ProxyAgent; return true })
+      .catch(() => false)
+  }
+  const ok = await proxyLoad
+  if (!ok && !process.env.FLOP_PROXY_WARNED) {
+    process.env.FLOP_PROXY_WARNED = '1'
+    console.error('warning: undici is unavailable, wallet proxies are disabled for this run')
+  }
+  return ok
+}
+function agentFor(url) {
+  if (!agentCache.has(url)) agentCache.set(url, new ProxyAgent(url))
+  return agentCache.get(url)
 }
 
 export async function proxiedFetch(w, url, opts = {}) {
   const merged = { ...opts, signal: opts.signal || AbortSignal.timeout(opts.timeoutMs || 15000) }
   delete merged.timeoutMs
   if (w.proxy) {
-    await ensureProxy()
-    if (ProxyAgent) merged.dispatcher = new ProxyAgent(w.proxy)
+    // await the import first: setting a "tried" flag before awaiting let a concurrent request
+    // slip out without a proxy and expose the real IP
+    if (await ensureProxy()) merged.dispatcher = agentFor(w.proxy)
   }
   return fetch(url, merged)
 }
@@ -175,32 +202,56 @@ export function run(cmd, cmdArgs, env, timeoutMs = 1800000, onLine) {
   return new Promise((done) => {
     const p = spawn(cmd, cmdArgs, { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] })
     let out = ''
+    let pending = ''            // a line can be split across chunks; reassemble before reporting
     const eat = (d) => {
       const s = String(d)
       out += s
-      if (onLine) s.split('\n').filter(Boolean).forEach(onLine)
-      else process.stdout.write(s)
+      if (!onLine) { process.stdout.write(s); return }
+      pending += s
+      const parts = pending.split('\n')
+      pending = parts.pop()
+      for (const line of parts) if (line.trim()) onLine(line)
     }
+    // a spawn failure (ENOENT, EMFILE) emits 'error' and never 'exit': without this listener the
+    // whole supervisor dies instead of skipping one wallet
+    p.on('error', (e) => { clearTimeout(t); done({ code: -1, out: out + String(e.message) }) })
     p.stdout.on('data', eat)
     p.stderr.on('data', eat)
     // a session that ignores SIGTERM (stuck on a slow RPC) must not block the wallet forever
+    let killTimer = null
     const t = setTimeout(() => {
       try { p.kill('SIGTERM') } catch {}
-      setTimeout(() => { try { p.kill('SIGKILL') } catch {} }, 15000)
+      killTimer = setTimeout(() => { try { p.kill('SIGKILL') } catch {} }, 15000)
     }, timeoutMs)
-    p.on('close', (code) => { clearTimeout(t); done({ code, out }) })
+    p.on('close', (code) => {
+      clearTimeout(t)
+      if (killTimer) clearTimeout(killTimer)
+      if (pending && onLine) onLine(pending)
+      done({ code, out })
+    })
   })
 }
 
-export function stateFile(w, name) { return join(w.dir, `state-${name}.json`) }
+export function stateFile(w, name) { return join(w.dir, `state-${w.name}-${name}.json`) }
 
 export function readState(w, name) {
-  try { return JSON.parse(readFileSync(stateFile(w, name), 'utf8')) } catch { return {} }
+  try {
+    const v = JSON.parse(readFileSync(stateFile(w, name), 'utf8'))
+    return v && typeof v === 'object' ? v : {}   // a file containing null used to crash callers
+  } catch { return {} }
 }
 
 export function writeState(w, name, obj) {
-  try { mkdirSync(dirname(stateFile(w, name)), { recursive: true }) } catch {}
-  writeFileSync(stateFile(w, name), JSON.stringify(obj, null, 1))
+  const file = stateFile(w, name)
+  try { mkdirSync(dirname(file), { recursive: true }) } catch {}
+  // write then rename: a crash mid-write must not leave truncated JSON that resets the nonce
+  const tmp = `${file}.${process.pid}.tmp`
+  try {
+    writeFileSync(tmp, JSON.stringify(obj, null, 1))
+    renameSync(tmp, file)
+  } catch {
+    try { writeFileSync(file, JSON.stringify(obj, null, 1)) } catch {}
+  }
 }
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms))

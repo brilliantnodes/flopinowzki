@@ -21,7 +21,12 @@ const flag = (n, d) => { const i = args.indexOf('--' + n); return i >= 0 ? args[
 const AS_JSON = args.includes('--json')
 const cfg = loadConfig(flag('config', 'config.json'))
 const RPC = cfg.rpc || 'wss://testnet.flop.network'
-const VOUCHER = cfg.voucherAsset || '0x9eeb574d95c5fec6786b691f65a4b78ca519c5241883113a15418f44f7f076ee'
+// two voucher instruments exist on this chain; a wallet may hold either (or both). Reading only
+// the first one printed 0 for wallets minted after the instrument changed.
+const VOUCHER_IDS = cfg.voucherAsset
+  ? [cfg.voucherAsset]
+  : ['0x9eeb574d95c5fec6786b691f65a4b78ca519c5241883113a15418f44f7f076ee',
+     '0xc0c7530b7c8f5b7a1d9d0d5d8e2e6a3f6f1b7c9a4d2e8f0a1b3c5d7e9f0a1b3c']
 const GENESIS = cfg.genesis || '0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800'
 
 await cryptoWaitReady()
@@ -41,10 +46,21 @@ for (const w of cfg.wallets) {
   const acct = await api.query.system.account(w.address)
   const free = Number(acct.data.free.toString()) / 1e18
   let vouchers = 0
-  try {
-    const a = await api.query.assets.account(VOUCHER, w.address)
-    if (a && !a.isNone) vouchers = Number(a.unwrap().balance.toString()) / 1e18
-  } catch { /* asset module differs on some builds */ }
+  for (const id of VOUCHER_IDS) {
+    try {
+      const a = await api.query.assets.account(id, w.address)
+      if (a && !a.isNone) vouchers += Number(a.unwrap().balance.toString()) / 1e18
+    } catch { /* asset id does not exist on this build */ }
+  }
+  // if the configured ids missed, ask the indexer for the real instrument list
+  if (!vouchers) {
+    try {
+      const r = await fetch(`https://testnet.flopscan.io/api/accounts/${w.address}/vouchers`,
+        { signal: AbortSignal.timeout(15000) })
+      const d = await r.json()
+      vouchers = (d.streams || []).reduce((sum, st) => sum + Number(st.totalUnits || 0) / 1e18, 0)
+    } catch { /* indexer down: keep 0 */ }
+  }
   const spend = readState(w, 'spend')
   const claim = readState(w, 'claim')
   rows.push({
@@ -54,7 +70,8 @@ for (const w of cfg.wallets) {
     vouchers: Number(vouchers.toFixed(3)),
     sessions: spend.sessions || 0,
     settled: spend.settled || 0,
-    lastClaim: claim.lastClaim ? new Date(claim.lastClaim).toISOString().slice(0, 19) : '-',
+    lastClaim: Number.isFinite(Number(claim.lastClaim)) && Number(claim.lastClaim) > 0
+      ? new Date(Number(claim.lastClaim)).toISOString().slice(0, 19) : '-',
     proxy: w.proxy ? 'yes' : '-',
   })
 }

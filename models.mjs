@@ -22,7 +22,8 @@ import { loadConfig, proxiedFetch, log, stamp } from './common.mjs'
 const args = process.argv.slice(2)
 const flag = (n, d) => { const i = args.indexOf('--' + n); return i >= 0 ? args[i + 1] : d }
 const AS_JSON = args.includes('--json')
-const PROBE = Number(flag('probe', '12'))
+const rawProbe = Number(flag('probe', '12'))
+const PROBE = Number.isFinite(rawProbe) && rawProbe > 0 ? Math.floor(rawProbe) : 12
 const cfg = loadConfig(flag('config', 'config.json'))
 const w = (cfg.scanWallets || cfg.wallets || [])[0] || { name: 'scan' }
 
@@ -41,6 +42,7 @@ for (const url of DIRS) {
     const r = await proxiedFetch(w, url, { headers: { 'user-agent': 'flop-models/1' }, timeoutMs: 20000 })
     const d = await r.json()
     for (const row of (Array.isArray(d) ? d : d.data || [])) {
+      if (!row || typeof row !== 'object') continue
       const ep = (row.endpoint || row.endpointAdUrl || '').replace(/\/$/, '')
       const model = row.model || row.modelId
       if (!ep || !model || !row.miner) continue

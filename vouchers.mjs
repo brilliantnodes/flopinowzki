@@ -31,11 +31,22 @@ const args = process.argv.slice(2)
 const flag = (n, d) => { const i = args.indexOf('--' + n); return i >= 0 ? args[i + 1] : d }
 const AS_JSON = args.includes('--json')
 
+function looksLikeAddress(a) {
+  return typeof a === 'string' && a.length >= 47 && a.length <= 48 && /^[1-9A-HJ-NP-Za-km-z]+$/.test(a)
+}
+
 async function addressFrom(addr, cfgPath) {
-  if (addr) return addr
+  if (addr) {
+    if (!looksLikeAddress(addr)) {
+      console.error(`not an ss58 address: ${addr}`)
+      process.exit(2)
+    }
+    return addr
+  }
   const cfg = loadConfig(cfgPath || 'config.json')
   await cryptoWaitReady()
-  const w = cfg.wallets[0]
+  const w = (cfg.wallets || [])[0]
+  if (!w) { console.error('no wallet in config — pass --address <ss58>'); process.exit(2) }
   const pair = new Keyring({ type: 'ed25519', ss58Format: 42 }).addFromJson(JSON.parse(readFileSync(w.keystore, 'utf8')))
   pair.decodePkcs8(password(w))
   return pair.address
@@ -73,7 +84,8 @@ const total = units.reduce((a, b) => a + b.vouchers, 0)
 const recent = (d.recent || []).slice(0, 5).map((r) => ({
   block: r.blockNumber,
   vouchers: Number(r.units) / 1e18,
-  at: new Date(r.timestamp).toISOString().replace('T', ' ').slice(0, 19) + 'Z',
+  at: Number.isFinite(Number(r.timestamp))
+    ? new Date(Number(r.timestamp)).toISOString().replace('T', ' ').slice(0, 19) + 'Z' : '-',
 }))
 
 if (AS_JSON) {

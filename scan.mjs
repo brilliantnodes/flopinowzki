@@ -23,7 +23,8 @@ import { loadConfig, proxiedFetch, stamp } from './common.mjs'
 const args = process.argv.slice(2)
 const flag = (n, d) => { const i = args.indexOf('--' + n); return i >= 0 ? args[i + 1] : d }
 const AS_JSON = args.includes('--json')
-const CONC = Number(flag('concurrency', '24'))
+const rawConc = Number(flag('concurrency', '24'))
+const CONC = Number.isFinite(rawConc) && rawConc > 0 ? Math.floor(rawConc) : 24
 const ONLY = flag('model', '')
 const cfg = loadConfig(flag('config', 'config.json'))
 // scanning is useful before a wallet exists: fall back to a proxy-less stub
@@ -40,11 +41,21 @@ const DIRS = cfg.directories || [
 const cat = new Map()
 for (const url of DIRS) {
   try {
-    const r = await proxiedFetch(w, url, { headers: { 'user-agent': 'flop-scan/1' }, timeoutMs: 25000 })
-    const d = await r.json()
-    const rows = Array.isArray(d) ? d : d.data || []
+    // a directory that answers 5xx must be retried: the playbook documents 503 bursts
+    let d = null
+    for (let attempt = 0; attempt < 3 && d === null; attempt++) {
+      try {
+        const r = await proxiedFetch(w, url, { headers: { 'user-agent': 'flop-scan/1' }, timeoutMs: 25000 })
+        if (r.ok) d = await r.json()
+      } catch { /* retry */ }
+      if (d === null) await new Promise((res) => setTimeout(res, 2000 * (attempt + 1)))
+    }
+    if (d === null) { if (process.env.FLOP_DEBUG) console.error(`${url}: unavailable`); continue }
+    const rows0 = d
+    const rows = Array.isArray(rows0) ? rows0 : (rows0.data || [])
     let n = 0
     for (const row of rows) {
+      if (!row || typeof row !== 'object') continue      // one null row used to drop the rest of the file
       const ep = (row.endpoint || row.endpointAdUrl || '').replace(/\/$/, '')
       const model = row.model || row.modelId
       if (!ep || !model || !row.miner) continue
@@ -125,6 +136,12 @@ if (AS_JSON) {
   }
   console.log(`\nper model: ${Object.entries(byModel).map(([k, v]) => `${k} ${v}`).join(' · ')}`)
   console.log(`not ready: ${Object.entries(reasons).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(' · ')}`)
-  writeFileSync('ready-miners.json', JSON.stringify({ at: new Date().toISOString(), ready, byModel }, null, 1))
-  console.log('saved ready-miners.json')
+  if (results.length) {
+    try {
+      writeFileSync('ready-miners.json', JSON.stringify({ at: new Date().toISOString(), ready, byModel }, null, 1))
+      console.log('saved ready-miners.json')
+    } catch { console.log('could not write ready-miners.json (read-only cwd?)') }
+  } else {
+    console.log('nothing probed — keeping the previous ready-miners.json untouched')
+  }
 }

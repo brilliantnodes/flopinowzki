@@ -21,7 +21,7 @@
 A single-wallet automation stack for the FLOP testnet. It does four things in a loop, without a human:
 
 1. **Claims the faucet** — signed ed25519 claim, async receipt polling, stable nonce across `503`s, automatic rotation on `409`.
-2. **Spends on a miner that proves it is alive** — three gates (`live offer` → `info-proof` → `offer 200`), escrow 6–10 FLOP, 1024 tokens per session.
+2. **Spends on a miner that proves it is alive** — two live probes (`info-proof` → `offer 200`), escrow 6–10 FLOP, 1024 tokens per session.
 3. **Waits for real settlement** — the result is read back from chain state (`aggregateGn`, `minerPaid`), not from the client's own report.
 4. **Takes the escrow back** — `timeout` / `expireForceOpen` / `finalize` on a schedule, with a `NOT_DUE` guard so it never fires a transaction the chain would reject.
 
@@ -196,16 +196,14 @@ The claim path is tested against a mock faucet that **independently verifies the
 
 ### 2 · Miner selection
 
-Three gates. A miner must pass all three or the session is not opened:
+Two live probes. A miner must pass both or the session is not opened:
 
 ```
-1. LIVE OFFER   a signed offer exists and has not expired
-2. PROOF        /session/info-proof returns the testnet genesis, ready != false,
-                and the model slug you asked for
-3. SLOT         /session/offer returns 200
+1. PROOF        /session/info-proof is live (genesis, ready, model)
+2. SLOT         /session/offer returns 200
 ```
 
-Opening a session pays a fee whether or not the worker produces compute, so a miner that fails any gate is skipped rather than tried.
+Opening a session pays a fee whether or not the worker produces compute, so a miner that fails a probe is skipped rather than tried.
 
 Candidates come from five directories, deduplicated per **(miner, model)** pair, filtered by:
 
@@ -253,8 +251,8 @@ Every figure below came from chain reads and run logs.
 
 | Metric | Value |
 |---|---|
-| Open fee at 50–60× multiplier | 0.45–0.70 FLOP |
-| Open fee at 85–99× multiplier | 0.73–0.90 FLOP |
+| Open fee at 50–60× multiplier | 0.60–0.73 FLOP (fee = 0.0121 × multiplier) |
+| Open fee at 85–99× multiplier | 1.03–1.20 FLOP |
 | Settle fee | ~0.44 FLOP |
 | Settlement rate, `sessionTimeout 600` | 52% |
 | Settlement rate, `sessionTimeout 1200` | **74%** |
@@ -342,7 +340,7 @@ cooldown          none — spend and the cap are what bind
 | `vouchers.mjs` | on-chain voucher stream: mints, total units, recent mints |
 | `scan.mjs` | full directory scan with two-gate probing |
 | `models.mjs` | per-model availability with parallel probing |
-| `common.mjs` | config loading, logging, locks, proxy fetch, child processes, friendly errors |
+| `common.mjs` | config loading, per-wallet state (`state-<wallet>-<kind>.json`), logs (`<wallet>-<tag>.log`), locks, proxy fetch, child processes, friendly errors |
 
 ---
 

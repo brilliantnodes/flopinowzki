@@ -63,7 +63,7 @@ async function openChannels() {
   let last
   for (let i = 0; i < 5; i++) {
     try {
-      const r = await fetch(u, { headers: { 'user-agent': 'flop-reclaim2' } })
+      const r = await fetch(u, { headers: { 'user-agent': 'flop-reclaim2' }, signal: AbortSignal.timeout(20000) })
       if (!r.ok) throw new Error(`explorer ${r.status}`)
       return (await r.json()).data || []
     } catch (e) { last = e; await new Promise((res) => setTimeout(res, 2000 * (i + 1))) }
@@ -84,6 +84,7 @@ async function main() {
 
   let mult = 0
   try { mult = Number((await api.query.transactionPayment.nextFeeMultiplier()).toString()) / 1e18 } catch {}
+  if (!mult) { try { const q = await api.query.transactionPayment.nextFeeMultiplier(); mult = Number(q.toString()) / 1e18 } catch {} }
   const feeEst = BASE_OPEN_FLOP * (mult || 1)
 
   const ids = CHANNEL ? [CHANNEL] : (ALL ? (await openChannels()).map(c => c.channelId) : [])
@@ -94,10 +95,12 @@ async function main() {
     if (!raw || raw.isNone) { out({ ok: false, channel: id, code: 'NOT_FOUND' }); continue }
     const j = raw.toJSON()
     const state = stateOf(j)
+    // chain states are Open | PendingAck | Settling | Closed. A settling channel is finalised once
+    // its challenge window has passed; the old mapping looked for a state that does not exist.
     const call = state === 'pendingAck' ? 'expireForceOpen'
-      : state === 'forcePending' ? 'finalize'
+      : state === 'settling' ? 'finalize'
       : 'timeout'
-    if (!['open', 'pendingAck', 'forcePending'].includes(state)) {
+    if (!['open', 'pendingAck', 'settling'].includes(state)) {
       out({ ok: false, channel: id, state, code: 'NOT_TIMEOUTABLE' }); continue
     }
     const head = (await api.rpc.chain.getHeader()).number.toNumber()
@@ -109,7 +112,12 @@ async function main() {
     const escrowFlop = Number(BigInt(j.escrow) / 10n ** 12n) / 1e6
     // a deadline that has not passed cannot be timed out; checking this first keeps the output
     // honest (NOT_DUE instead of a fee verdict about a channel nobody may touch yet)
-    if (!FORCE && blocksLeft !== null && blocksLeft > 0) {
+    if (blocksLeft === null && !FORCE) {
+      out({ ok: false, channel: id, state, call, escrowFlop: Number(BigInt(j.escrow) / 10n ** 12n) / 1e6,
+            code: 'NO_DEADLINE', message: 'deadline fields missing — refusing to send blind' })
+      continue
+    }
+    if (!FORCE && blocksLeft !== null && blocksLeft >= 0) {
       out({ ok: false, channel: id, state, call, escrowFlop, code: 'NOT_DUE',
             blocksLeft, message: `waiting ${blocksLeft} block(s) for the deadline` })
       continue
