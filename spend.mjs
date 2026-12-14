@@ -16,6 +16,7 @@ import { readFileSync, existsSync } from 'node:fs'
 import { Keyring } from '@polkadot/keyring'
 import { cryptoWaitReady } from '@polkadot/util-crypto'
 import { join } from 'node:path'
+import { verifyInfoProof } from './proof.mjs'
 import { loadConfig, connect, password, log, proxiedFetch, readState, writeState, run, sleep, HERE, takeLock, dropLock } from './common.mjs'
 
 const args = process.argv.slice(2)
@@ -56,6 +57,9 @@ function crc32(str) {
   return (c ^ -1) >>> 0
 }
 const wallets = cfg.wallets.filter((w) => !only || w.name === only)
+// --dry-run only probes miners, so it must work before a wallet exists: a proxy-less stub
+// stands in for the wallet in that case
+if (!wallets.length && DRY) wallets.push({ name: 'scan', dir: HERE, proxy: '' })
 if (!wallets.length) {
   console.error(only ? `no wallet named "${only}" in config` : 'no wallets in config')
   process.exit(1)
@@ -98,14 +102,16 @@ async function ready(w, m) {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ challenge }), timeoutMs: 8000,
     })
-    const info = await r.json()
-    if (!String(info.genesis_hash || '').startsWith('918abd58')) return false
-    if (info.ready === false) return false
-    if ((info.model_identity || {}).requested_slug !== m.model) return false
+    if (!r.ok) return false
+    const proof = await r.json()
+    // a static JSON body used to pass the gates; the signature over the fresh challenge cannot
+    const v = await verifyInfoProof(proof, { challenge, miner: m.miner, model: m.model || undefined })
+    if (!v.ok) { if (process.env.FLOP_DEBUG) console.error(`${m.endpoint}: ${v.reason}`); return false }
     const off = await proxiedFetch(w, `${m.endpoint}/session/offer`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', timeoutMs: 8000,
     })
-    return off.status === 200
+    if (off.status !== 200) return false
+    return true
   } catch { return false }
 }
 
@@ -230,10 +236,15 @@ if (DRY) {
 
 // balance guard: never open a session a wallet cannot cover plus one more fee
 let api = null
+let apiPromise = null
 const addresses = new Map()
 
 async function freeFlop(addr) {
-  if (!api) api = await connect(RPC)
+  // two wallets asking at the same time used to open two connections, one of them leaked
+  if (!api) {
+    if (!apiPromise) apiPromise = connect(RPC)
+    api = await apiPromise
+  }
   const a = await api.query.system.account(addr)
   return Number(a.data.free.toString()) / 1e18
 }

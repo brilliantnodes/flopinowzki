@@ -18,6 +18,7 @@
 // /session/offer returns 200. A model that only appears in a directory listing but has no
 // ready worker is reported with ready 0 and should not be chosen.
 import { loadConfig, proxiedFetch, log, stamp } from './common.mjs'
+import { verifyInfoProof } from './proof.mjs'
 
 const args = process.argv.slice(2)
 const flag = (n, d) => { const i = args.indexOf('--' + n); return i >= 0 ? args[i + 1] : d }
@@ -62,10 +63,9 @@ async function live(m, model) {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ challenge }), timeoutMs: 7000,
     })
-    const info = await r.json()
-    if (!String(info.genesis_hash || '').startsWith('918abd58')) return false
-    if (info.ready === false) return false
-    if ((info.model_identity || {}).requested_slug !== model) return false
+    if (!r.ok) return false
+    const v = await verifyInfoProof(await r.json(), { challenge, miner: m.miner, model })
+    if (!v.ok) return false
     const off = await proxiedFetch(w, `${m.endpoint}/session/offer`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', timeoutMs: 7000,
     })

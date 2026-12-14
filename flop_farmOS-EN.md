@@ -701,6 +701,11 @@ balance left          : ~200 FLOP
 | 58 | A failing worker restarted forever | no ceiling | 12 attempts, then `exit 1` |
 | 59 | `sessionSeed` printed to stdout | intent printed as-is | sensitive fields removed |
 | 60 | Child reclaim failures were invisible | `r.code` never read | exit code reported |
+| 61 | A fake miner could pass the `info-proof` gate | the JSON was trusted as-is, with no signature check | `proof.mjs`: sr25519 over the challenge + account + model identity |
+| 62 | `spend --dry-run` failed without a wallet | the "no wallets" guard also fired on dry runs | a stub wallet for dry runs |
+| 63 | Local counters looked like chain data in `status` | header `settled/all` | now `local settle/all` |
+| 64 | `ready-miners.json` was written to the working directory | a cwd-relative path | written next to the config |
+| 65 | `vouchers` retried a 4xx eight times | retries without looking at the status | 4xx (except 429) stops |
 
 ---
 

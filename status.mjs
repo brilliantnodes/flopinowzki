@@ -80,7 +80,7 @@ if (AS_JSON) {
   console.log(JSON.stringify({ head: head.number.toNumber(), genesisOk, rows }, null, 2))
 } else {
   console.log(`${stamp()}  block ${head.number.toNumber()}  genesis ${genesisOk ? 'testnet ok' : 'WRONG NETWORK'}`)
-  console.log(['wallet', 'free FLOP', 'voucher', 'settled/all', 'last claim'].map((s, i) => s.padEnd([10, 11, 9, 12, 20][i])).join(''))
+  console.log(['wallet', 'free FLOP', 'voucher', 'local settle/all', 'last claim'].map((s, i) => s.padEnd([10, 11, 9, 12, 20][i])).join(''))
   for (const r of rows) {
     console.log([r.wallet, r.freeFlop, r.vouchers, `${r.settled}/${r.sessions}`, r.lastClaim]
       .map((s, i) => String(s).padEnd([10, 11, 9, 12, 20][i])).join(''))

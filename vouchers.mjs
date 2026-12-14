@@ -62,7 +62,11 @@ async function fetchVouchers(addr, tries = 8) {
         const j = await r.json()
         if (j && !j.error) return j
         last = j.error || 'empty'
-      } else last = `HTTP ${r.status}`
+      } else {
+        last = `HTTP ${r.status}`
+        // 4xx (except 429) will not improve on retry
+        if (r.status >= 400 && r.status < 500 && r.status !== 429) break
+      }
     } catch (e) { last = e.message }
     await new Promise((res) => setTimeout(res, 4000))
   }

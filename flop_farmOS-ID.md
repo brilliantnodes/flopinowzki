@@ -700,6 +700,11 @@ saldo sisa            : ~200 FLOP
 | 58 | Worker gagal terus restart selamanya | tanpa batas | 12× lalu keluar `exit 1` |
 | 59 | `sessionSeed` tercetak ke stdout | intent dicetak apa adanya | field sensitif dihapus |
 | 60 | Kegagalan child reclaim tidak terlihat | `r.code` tidak diperiksa | exit code dilaporkan |
+| 61 | Miner palsu bisa lolos gate `info-proof` | JSON dipercaya apa adanya, tanpa verifikasi tanda tangan | `proof.mjs`: sr25519 atas challenge + akun + identitas model |
+| 62 | `spend --dry-run` gagal tanpa wallet | guard "no wallets" kena juga saat dry-run | stub wallet untuk dry-run |
+| 63 | Kolom lokal tampak seperti data chain di `status` | header `settled/all` | jadi `local settle/all` |
+| 64 | `ready-miners.json` ditulis ke folder kerja | path relatif ke cwd | ditulis di folder config |
+| 65 | `vouchers` mengulang error 4xx delapan kali | retry tanpa membedakan status | 4xx (selain 429) berhenti |
 
 ---
 

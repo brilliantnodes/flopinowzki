@@ -340,6 +340,12 @@ cooldown          tidak ada — yang mengikat adalah spend dan cap
 | `vouchers.mjs` | stream voucher on-chain: mints, total unit, mint terakhir |
 | `scan.mjs` | scan penuh direktori dengan probe dua gate |
 | `models.mjs` | ketersediaan per model dengan probe paralel |
+| `proof.mjs` | verifikasi `info-proof` miner: tanda tangan sr25519 atas challenge, akun miner, dan identitas model |
+> `info-proof` diverifikasi secara kriptografis: session key menandatangani challenge baru, akun di
+> dalam proof harus sama dengan alamat yang diiklankan direktori, dan identitas model ikut di-hash.
+> Body JSON statis tidak bisa lolos. Enclave key belum dicek terhadap registrasi on-chain — itu
+> batas kepercayaan yang tersisa.
+
 | `common.mjs` | config, state per wallet (`state-<wallet>-<kind>.json`), log (`<wallet>-<tag>.log`), lock, proxy fetch, proses anak, error ramah |
 
 ---

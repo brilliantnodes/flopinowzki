@@ -340,6 +340,12 @@ cooldown          none — spend and the cap are what bind
 | `vouchers.mjs` | on-chain voucher stream: mints, total units, recent mints |
 | `scan.mjs` | full directory scan with two-gate probing |
 | `models.mjs` | per-model availability with parallel probing |
+| `proof.mjs` | verifies a miner's `info-proof`: sr25519 signature over the challenge, the miner account, the model identity |
+> The `info-proof` is verified cryptographically: the session key signs the fresh challenge,
+> the miner account in the proof must equal the address the directory advertised, and the model
+> identity is hashed into the signed bytes. A static JSON body cannot pass. The enclave key is
+> not cross-checked against on-chain registration — that is the remaining trust boundary.
+
 | `common.mjs` | config loading, per-wallet state (`state-<wallet>-<kind>.json`), logs (`<wallet>-<tag>.log`), locks, proxy fetch, child processes, friendly errors |
 
 ---

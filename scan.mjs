@@ -18,7 +18,9 @@
 // "ready" = /session/info-proof answers with the testnet genesis, ready:true and the model slug
 // it advertises, AND /session/offer returns 200 (a free slot). Anything less is not usable.
 import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { loadConfig, proxiedFetch, stamp } from './common.mjs'
+import { verifyInfoProof } from './proof.mjs'
 
 const args = process.argv.slice(2)
 const flag = (n, d) => { const i = args.indexOf('--' + n); return i >= 0 ? args[i + 1] : d }
@@ -90,21 +92,18 @@ async function probe(m) {
       body: JSON.stringify({ challenge }), timeoutMs: 8000,
     })
     if (!r.ok) { out.reason = `info-proof ${r.status}`; return out }
-    const info = await r.json()
-    if (!String(info.genesis_hash || '').startsWith('918abd58')) { out.reason = 'wrong genesis'; return out }
-    if (info.ready === false) { out.reason = 'not ready'; return out }
-    const slug = (info.model_identity || {}).requested_slug
-    if (slug && slug !== m.model) { out.reason = `serves ${slug}`; return out }
+    const v = await verifyInfoProof(await r.json(), { challenge, miner: m.miner, model: m.model })
+    if (!v.ok) { out.reason = v.reason; return out }
     const off = await proxiedFetch(w, `${m.endpoint}/session/offer`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', timeoutMs: 8000,
     })
     if (off.status !== 200) { out.reason = `offer ${off.status}`; return out }
     out.ready = true
     out.reason = 'ok'
-    if (slug) out.model = slug
+    out.model = v.modelIdentity.requestedSlug
     return out
   } catch (e) {
-    out.reason = e.name === 'TimeoutError' ? 'timeout' : e.message.slice(0, 40)
+    out.reason = e.name === 'TimeoutError' ? 'timeout' : String(e.message || e).slice(0, 40)
     return out
   }
 }
@@ -138,8 +137,8 @@ if (AS_JSON) {
   console.log(`not ready: ${Object.entries(reasons).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(' · ')}`)
   if (results.length) {
     try {
-      writeFileSync('ready-miners.json', JSON.stringify({ at: new Date().toISOString(), ready, byModel }, null, 1))
-      console.log('saved ready-miners.json')
+      writeFileSync(join(cfg.base || '.', 'ready-miners.json'), JSON.stringify({ at: new Date().toISOString(), ready, byModel }, null, 1))
+      console.log(`saved ${join(cfg.base || '.', 'ready-miners.json')}`)
     } catch { console.log('could not write ready-miners.json (read-only cwd?)') }
   } else {
     console.log('nothing probed — keeping the previous ready-miners.json untouched')
