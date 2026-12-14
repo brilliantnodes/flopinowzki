@@ -49,8 +49,11 @@ for (const url of DIRS) {
       const model = row.model || row.modelId
       if (!ep || !model || !row.miner) continue
       if (ONLY && model !== ONLY) continue
-      if (!cat.has(row.miner)) {
-        cat.set(row.miner, {
+      // key by miner AND model: one miner can advertise several models, and collapsing on the
+      // miner alone silently hid every model after the first
+      const key = `${row.miner}:${model}`
+      if (!cat.has(key)) {
+        cat.set(key, {
           miner: row.miner, endpoint: ep, model,
           floor: Number(row.minEscrowFlop || row.min_escrow_flop || 0),
           source: url,

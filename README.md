@@ -1,238 +1,391 @@
-<div align="center">
+<div align="right">
 
-<img src="assets/banner.svg" alt="flop_farmOS" width="100%">
-
-### Satu wallet FLOP Testnet yang bekerja sendiri.
-
-**claim → spend → settle → reclaim**, berulang tanpa disentuh.
-
-[![Node](https://img.shields.io/badge/node-%E2%89%A520-3c873a?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
-[![Chain](https://img.shields.io/badge/chain-FLOP%20Testnet-5ac8fa?style=flat-square)](https://testnet.flopscan.io)
-[![Tokens](https://img.shields.io/badge/ceiling-1024%20tokens-b78bfa?style=flat-square)](#-batas-yang-terbukti)
-[![License](https://img.shields.io/badge/license-attribution-fbbf24?style=flat-square)](LICENSE)
-[![Credit](https://img.shields.io/badge/by-%40frianowzki-7ef0c0?style=flat-square)](https://github.com/frianowzki)
-
-[Quickstart](#-quickstart-60-detik) · [Perintah](#-perintah) · [Cara kerja](#-cara-kerja) · [Metrik](#-metrik-nyata) · [Docs ID](flop_farmOS-ID.md) · [Docs EN](flop_farmOS-EN.md)
+**English** &nbsp;·&nbsp; [Bahasa Indonesia](README.id.md)
 
 </div>
 
----
+<h1 align="center">flop_farmOS</h1>
 
-<img src="assets/loop.svg" alt="loop" width="100%">
+<p align="center"><b>Autonomous FLOP Testnet wallet automation — claim, spend, settle, reclaim.</b></p>
 
----
-
-## ✨ Kenapa ada
-
-Menjalankan wallet FLOP secara manual itu tiga pekerjaan penuh waktu: **mengejar faucet** yang menolak hampir setiap permintaan, **memilih miner** yang mengaku siap tapi diam setelah escrow masuk, dan **menutup channel** yang tidak pernah kembali sendiri. Semua itu diotomasi di sini — dengan angka hasil ukur, bukan asumsi.
-
-|  | Manual | `flop_farmOS` |
-|---|---|---|
-| Claim faucet | coba-coba, sering `503` | nonce tetap, retry **7–12 s**, rotasi saat `409` |
-| Pilih miner | tebak dari daftar | **3 gate**: live offer → info-proof → slot bebas |
-| Batas token | coba 2048/4096 → gagal | **1024** (plafon jaringan, terbukti) |
-| Channel nyangkut | escrow hilang | `timeout` / `finalize` otomatis tiap 5 menit |
-| Hitung hasil | tebak dari saldo | `aggregateGn` + voucher **dari chain** |
-| Error | stack trace | satu baris yang bisa ditindaklanjuti |
+<p align="center">
+  <a href="https://nodejs.org"><img alt="node" src="https://img.shields.io/badge/node-%E2%89%A520-3c873a?style=flat-square"></a>
+  <a href="LICENSE"><img alt="license" src="https://img.shields.io/badge/license-attribution-fbbf24?style=flat-square"></a>
+  <a href="https://github.com/frianowzki"><img alt="author" src="https://img.shields.io/badge/by-%40frianowzki-5ac8fa?style=flat-square"></a>
+</p>
 
 ---
 
-## 🚀 Quickstart (60 detik)
+## What this is
+
+A single-wallet automation stack for the FLOP testnet. It does four things in a loop, without a human:
+
+1. **Claims the faucet** — signed ed25519 claim, async receipt polling, stable nonce across `503`s, automatic rotation on `409`.
+2. **Spends on a miner that proves it is alive** — three gates (`live offer` → `info-proof` → `offer 200`), escrow 6–10 FLOP, 1024 tokens per session.
+3. **Waits for real settlement** — the result is read back from chain state (`aggregateGn`, `minerPaid`), not from the client's own report.
+4. **Takes the escrow back** — `timeout` / `expireForceOpen` / `finalize` on a schedule, with a `NOT_DUE` guard so it never fires a transaction the chain would reject.
+
+Everything it says about money comes from the chain. Nothing is hardcoded, nothing is a snapshot.
+
+**Measured, not assumed:** 775.8 FLOP of escrow got stuck across a week of running; 775.8 FLOP came back through `timeout`; 0 was lost. The only real cost was network fees.
+
+---
+
+## Table of contents
+
+- [Requirements](#requirements)
+- [Install](#install)
+- [Configuration](#configuration)
+- [Commands](#commands)
+- [How it works](#how-it-works)
+  - [1 · Faucet](#1--faucet)
+  - [2 · Miner selection](#2--miner-selection)
+  - [3 · Session and settlement](#3--session-and-settlement)
+  - [4 · Reclaim](#4--reclaim)
+- [Measured numbers](#measured-numbers)
+- [Design decisions and why](#design-decisions-and-why)
+- [Safety model](#safety-model)
+- [File map](#file-map)
+- [Troubleshooting](#troubleshooting)
+- [Known limits](#known-limits)
+- [Documentation](#documentation)
+
+---
+
+## Requirements
+
+| Item | Value |
+|---|---|
+| Node | **≥ 20** (`AbortSignal.timeout`, `undici`, native `fetch`) |
+| OS | Linux, macOS, Windows |
+| Chain | FLOP Testnet — genesis `0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800` |
+| Address format | ss58, prefix `42` |
+| RPC | `wss://testnet.flop.network` (the only endpoint that follows the real chain) |
+| Wallet | encrypted keystore JSON + a password file (one line) |
+
+---
+
+## Install
 
 ```bash
 git clone https://github.com/frianowzki/flopinowzki.git
 cd flopinowzki
 npm install
+```
 
+Then:
+
+```bash
 cp config.example.json config.json      # Windows: copy config.example.json config.json
 mkdir -p wallets
-# keystore -> wallets/my-wallet.json
-# password -> wallets/password.txt   (satu baris, hanya password)
 
-node status.mjs   --config config.json   # saldo & voucher, live dari chain
-node scan.mjs     --config config.json   # miner mana yang benar-benar ready
-node farm.mjs     --config config.json   # jalankan semuanya
+# wallets/my-wallet.json  -> the encrypted keystore (never leaves your machine)
+# wallets/password.txt    -> just the password, one line, chmod 600
 ```
 
-> Butuh **Node ≥ 20** (memakai `AbortSignal.timeout` dan `undici`).
-> Password dibaca dari file — tidak pernah dari argumen, tidak pernah dicetak, tidak pernah masuk log.
+Verify before letting it spend anything:
+
+```bash
+node status.mjs  --config config.json             # balance + vouchers, read from chain
+node scan.mjs    --config config.json             # which miners are genuinely ready now
+node spend.mjs   --config config.json --dry-run   # would it open a session? no money moves
+node reclaim.mjs --config config.json --once      # closes only what is eligible
+```
+
+Start it:
+
+```bash
+node farm.mjs --config config.json
+```
+
+`farm.mjs` supervises three workers — `claim`, `spend`, `reclaim` — and restarts a dead one with backoff (60 s → 300 s). Every worker writes its own log next to the wallet.
 
 ---
 
-## 🧩 Perintah
+## Configuration
 
-| Perintah | Fungsi |
-|---|---|
-| `node farm.mjs` | orkestrator: claim + spend + reclaim, restart otomatis dengan backoff |
-| `node claim.mjs` | faucet saja (`--once` untuk satu putaran) |
-| `node spend.mjs` | sesi berbayar sampai settle (`--dry-run`, `--rounds N`) |
-| `node reclaim.mjs` | loop penutupan channel (`--every 300`) |
-| `node status.mjs` | saldo, voucher, sesi (`--json`) |
-| `node vouchers.mjs` | voucher on-chain: mints, total units, 5 mint terakhir (`--json`) |
-| `node scan.mjs` | probe **semua** endpoint → daftar ready (`--concurrency 30`) |
-| `node models.mjs` | model mana yang punya worker siap (`--probe 12`) |
-| `node session.mjs` | satu sesi langsung (`--reconcile <channelId>` untuk audit) |
+| Key | Default | Meaning |
+|---|---|---|
+| `rpc` | `wss://testnet.flop.network` | chain endpoint. Anything else risks a forked view of the chain |
+| `faucet` | `https://faucet.flop.network` | faucet base URL |
+| `models` | `["auto"]` | `"auto"` = rank by live availability; or a fixed list tried in order |
+| `modelRank` | `["32b","14b","8b","4b"]` | preference order used by `"auto"` |
+| `escrow` | `10` | FLOP locked per session |
+| `escrowMax` | `10` | hard ceiling — a miner with a weird floor can never open a huge channel |
+| `tokens` | `1024` | output tokens per session; 1024 is the network ceiling |
+| `sessionTimeout` | `1800` | seconds to wait for settlement before giving up |
+| `pauseSeconds` | `30` | delay between rounds |
+| `reclaimSeconds` | `300` | how often `reclaim.mjs` sweeps |
+| `claimMinHours` | `0` | local cooldown. **0 = leave it to the server**, the only authority |
+| `shards` / `shard` | `1` / `0` | split miner candidates between workers so they stop chasing the same cheapest miner |
+| `directories` | 5 built-in | miner directory endpoints |
+| `prompt` | random of 5 | fixed prompt instead of a random one |
+| `wallets[].name` | — | label used in logs |
+| `wallets[].keystore` | — | path to the encrypted keystore JSON |
+| `wallets[].passfile` | — | path to a file holding the password |
+| `wallets[].proxy` | `""` | optional `http://user:pass@host:port` used for faucet and miner calls |
 
-Semua perintah menerima `--config <file>` dan `--wallet <nama>`.
-
----
-
-## ⚙️ Config
-
-```jsonc
-{
-  "rpc": "wss://testnet.flop.network",    // satu-satunya RPC yang benar
-  "faucet": "https://faucet.flop.network",
-  "models": ["auto"],                     // atau ["qwen/qwen3-14b", "..."]
-  "modelRank": ["32b", "14b", "8b", "4b"],// urutan fallback untuk "auto"
-  "escrow": 10,                           // FLOP per sesi
-  "escrowMax": 10,                        // plafon keras: tidak ada channel raksasa
-  "tokens": 1024,                         // plafon jaringan
-  "sessionTimeout": 1800,                 // 600 s terlalu pendek: 41% timeout
-  "pauseSeconds": 30,
-  "reclaimSeconds": 300,
-  "claimMinHours": 0,                     // tanpa cooldown lokal; server yang menentukan
-  "shards": 1,                            // >1 = bagi kandidat miner antar worker
-  "shard": 0,
-  "wallets": [
-    { "name": "wallet", "keystore": "wallets/my-wallet.json", "passfile": "wallets/password.txt", "proxy": "" }
-  ]
-}
-```
+An empty string means "use the default". `rpc` and `faucet` get their scheme added when omitted.
 
 ---
 
-## 🔬 Cara kerja
+## Commands
 
-```mermaid
-flowchart LR
-  A[faucet] -->|202 receipt| B[saldo FLOP]
-  B --> C{3 gate miner}
-  C -->|offer 200| D[buka channel<br/>escrow 6-10]
-  D --> E[compute 1024 token]
-  E --> F{settle?}
-  F -->|ya| G[voucher 1:1<br/>+ aggregateGn]
-  F -->|tidak| H[strike 2x per model]
-  G --> I[reclaim / timeout]
-  H --> I
-  I -->|escrow kembali| B
-```
+| Command | What it does | Useful flags |
+|---|---|---|
+| `node farm.mjs` | runs claim + spend + reclaim, restarts dead workers with backoff | `--config` |
+| `node claim.mjs` | faucet loop: async `202`, receipt polling, nonce rotation | `--once`, `--wallet` |
+| `node spend.mjs` | one paid session per wallet per round | `--rounds N`, `--dry-run`, `--wallet` |
+| `node reclaim.mjs` | sweep that closes every eligible channel | `--once`, `--every 300`, `--wallet` |
+| `node status.mjs` | balance, vouchers, session counters, last claim | `--json` |
+| `node vouchers.mjs` | on-chain vouchers: mints, total units, last 5 mints | `--address`, `--json` |
+| `node scan.mjs` | probes **every** directory endpoint and lists what is ready | `--concurrency 30`, `--model`, `--json` |
+| `node models.mjs` | per-model availability, not per endpoint | `--probe 12`, `--json` |
+| `node session.mjs` | opens exactly one session, or audits one | `--reconcile 0x…`, `--debug` |
+| `node reclaim_extra.mjs` | the transaction sender behind `reclaim.mjs` | `--all`, `--channel 0x…`, `--dry-run`, `--force` |
 
-<details>
-<summary><b>1 · Faucet</b> — kenapa nonce harus tetap</summary>
+Every command accepts `--config <file>`.
 
-Pesan yang ditandatangani: `flop-faucet-agent/v1|<genesis>|<address>|<nonce>` (ed25519).
+---
 
-`503 faucet_busy` berarti **edge penuh, belum dibayar** — jadi payload yang sama (nonce sama) wajib diulang. Payload identik = transaksi identik, mustahil dibayar dua kali. Yang benar-benar menghabiskan nonce hanya `409 nonce_reused`.
-
-Diuji terhadap mock server yang memverifikasi tanda tangan secara independen:
+## How it works
 
 ```
-503 → 503 → 409 (rotasi) → 202 → finalized
+ ┌─────────┐   202 + receipt   ┌──────────┐   escrow   ┌───────────┐
+ │ faucet  │ ────────────────► │  wallet  │ ─────────► │  channel  │
+ └─────────┘                   └──────────┘            └─────┬─────┘
+      ▲                             ▲                        │ compute
+      │ refill = 2 × spend          │ escrow returns         │ 1024 tok
+      │                             │                        ▼
+      │                       ┌─────┴─────┐            ┌───────────┐
+      └───────────────────────│  reclaim  │◄───────────│  settle?  │
+                              └───────────┘  timeout   └───────────┘
+```
+
+### 1 · Faucet
+
+The claim is a signed message, not a session:
+
+```
+flop-faucet-agent/v1|<genesis>|<ss58 address>|<nonce>
+```
+
+ed25519, sent as hex, posted to `/v1/testnet/agent-claims` with `async: true`.
+
+| Answer | Meaning | What the script does |
+|---|---|---|
+| `200` | paid synchronously | done |
+| `202` + receipt | accepted, queued | polls `/status` with `Authorization: Bearer <receipt>` until `finalized` |
+| `503 faucet_busy` | edge full, **nothing paid** | retries the **same payload** after 7–12 s |
+| `409 nonce_reused` | that nonce is final | rotates to a fresh nonce |
+| `403 agent_spend_missing` | needs ≥ 0.425 FLOP settled | pauses 30 minutes |
+| `403 agent_daily_cap` | 24 h allowance used | pauses 30 minutes |
+| `502 transfer_failed` | faucet side failed, unpaid | new nonce later |
+
+Why retry fast with the same nonce: an identical payload is an identical transaction, so it cannot be paid twice. A 60-second cadence never caught a grant in 105 attempts; 7–12 seconds caught one on the eighth.
+
+The claim path is tested against a mock faucet that **independently verifies the signature**:
+
+```
+503 → 503 → 409 (rotate) → 202 → finalized
 {"attempts":4,"distinctNonces":2,"signaturesAllValid":true}
 ```
-</details>
 
-<details>
-<summary><b>2 · Miner</b> — tiga gate, bukan tebakan</summary>
+`distinctNonces: 2` proves the nonce survived two `503`s unchanged and changed only on `409`.
+
+### 2 · Miner selection
+
+Three gates. A miner must pass all three or the session is not opened:
 
 ```
-1. LIVE OFFER   signed offer belum kedaluwarsa
-2. PROOF        /session/info-proof → genesis + slug cocok + ready
-3. SLOT         /session/offer → 200
+1. LIVE OFFER   a signed offer exists and has not expired
+2. PROOF        /session/info-proof returns the testnet genesis, ready != false,
+                and the model slug you asked for
+3. SLOT         /session/offer returns 200
 ```
 
-Gagal satu = jangan buka: fee tetap keluar walau compute nol. Setelah sesi, hasilnya diverifikasi ke chain (`aggregateGn`, `minerPaid`), bukan dari laporan klien.
-</details>
+Opening a session pays a fee whether or not the worker produces compute, so a miner that fails any gate is skipped rather than tried.
 
-<details>
-<summary><b>3 · Reclaim</b> — tidak ada refund pasif</summary>
+Candidates come from five directories, deduplicated per **(miner, model)** pair, filtered by:
 
-Channel hanya kembali kalau ada transaksi: `timeout` (lewat deadline), `expireForceOpen` (tak pernah di-ack), `finalize` (sudah ditandatangani miner). Deadline dibaca dari `sla.maxDuration` + `openedAt`; selama belum lewat, script menahan diri (`NOT_DUE`) alih-alih mengirim transaksi yang pasti ditolak.
-</details>
+- `floor <= escrowMax` — a miner asking more than you will ever pay is dropped
+- model matches the current target
+- fewer than **2 strikes** recorded for that `model:miner` pair
 
----
+Workers split the candidate list with `crc32(miner) % shards`. A slice with fewer than three candidates falls back to the full pool — otherwise a thin pool leaves workers idle for hours.
 
-## 📊 Metrik nyata
+A failed session records a strike; a settle resets it. Two strikes remove the miner from that model's pool.
 
-Diukur dari chain, bukan estimasi:
+### 3 · Session and settlement
 
-| Metrik | Nilai |
-|---|---|
-| Fee open @50–60× | 0,45–0,70 FLOP |
-| Fee settle | ~0,44 FLOP |
-| Tingkat settle, timeout 600 s | 52% |
-| Tingkat settle, timeout 1200 s | **74%** |
-| Escrow per settle (campuran) | 8,45 FLOP |
-| G_n per settle | 23.939 |
-| G_n per 1 FLOP escrow | 2.833 |
-| Voucher | **1:1** dengan escrow settle |
-| Escrow pernah nyangkut | 775,8 FLOP |
-| Escrow kembali via timeout | 775,8 FLOP (**0 hilang**) |
+```
+escrow = max(config.escrow, miner.floor)      capped by escrowMax
+tokens = 1024                                 network ceiling, not a model limit
+via    = force                                pins the channel id before submission
+fee    = base 0.0121 × nextFeeMultiplier      ceiling 1000×
+RPC    = 90 s                                 short timeouts produce "outcome unknown"
+```
 
-**G_n per model** (1024 token, cocok dengan `2 × params × token`):
+A session ends `cooperative`, `force`, or `timeout`. Only a settled session pays the miner and mints vouchers. The client's own report is never trusted — after every attempt the script reads the account balance and, when there is a channel id, reconciles it on chain.
 
-| Model | G_n / sesi | G_n / FLOP |
+Balance guard: a wallet needs `escrow + 2` FLOP free before a session starts, so a session can never open on a balance that cannot cover its own fee.
+
+### 4 · Reclaim
+
+There is no passive refund. Escrow comes back only when a transaction is sent:
+
+| Channel state | Call | Result |
 |---|---|---|
-| 4b | 9.036 | 904 |
-| 8b | 18.035 | 1.804 |
-| 14b | 32.406 | 3.241 |
-| 32b | 71.988 | 7.199 |
+| `open`, deadline passed | `computeChannel.timeout` | full escrow returns |
+| `pendingAck` | `computeChannel.expireForceOpen` | escrow returns |
+| `forcePending` | `computeChannel.finalize` | funds split |
+| `open`, deadline **not** passed | — | reported `NOT_DUE`, nothing sent |
+| fee > escrow | — | reported `SKIP_NOT_WORTH_FEE`, skipped on purpose |
 
-### Batas yang terbukti
+The deadline is read from the channel's own storage (`sla.maxDuration` + `openedAt`), not guessed. When the chain rejects the nonce as stale — usually because another process signed for the same wallet — the script waits four seconds and retries once.
 
-| Token | Hasil |
+---
+
+## Measured numbers
+
+Every figure below came from chain reads and run logs.
+
+| Metric | Value |
 |---|---|
-| 1024 | ✅ settle normal |
-| 2048 | ❌ worker diam, compute 0 |
-| 4096 | ❌ |
-| 8192 | ❌ |
+| Open fee at 50–60× multiplier | 0.45–0.70 FLOP |
+| Open fee at 85–99× multiplier | 0.73–0.90 FLOP |
+| Settle fee | ~0.44 FLOP |
+| Settlement rate, `sessionTimeout 600` | 52% |
+| Settlement rate, `sessionTimeout 1200` | **74%** |
+| Escrow per settle (mixed models) | 8.45 FLOP |
+| `G_n` per settle | 23,939 |
+| `G_n` per 1 FLOP of escrow | 2,833 |
+| Vouchers | **1:1** with settled escrow |
+| Escrow stuck, cumulative | 775.8 FLOP |
+| Escrow returned via `timeout` | 775.8 FLOP |
+| Escrow permanently lost | **0** |
 
----
+**`G_n` by model** (1024 tokens; matches `2 × params × tokens`):
 
-## 🛡️ Keamanan
-
-- Password hanya dari file; tidak pernah argumen, output, atau log
-- Lock per wallet (`wx` exclusive) — dua instance tidak bisa jalan bersamaan
-- Lock basi dibersihkan otomatis setelah proses mati
-- `escrowMax` mencegah channel raksasa bila `floor` miner aneh
-- Semua RPC diverifikasi genesis testnet, bukan hanya "connect berhasil"
-- `--dry-run` di `spend` dan `reclaim` sebelum uang bergerak
-- Log dipotong otomatis di 3 MB
-
----
-
-## 🧯 Troubleshooting
-
-| Gejala | Arti | Tindakan |
+| Model | `G_n` per session | `G_n` per FLOP |
 |---|---|---|
-| `503 queue:"busy"` berulang | edge penuh | biarkan; retry 7–12 s sudah otomatis |
-| `409 nonce_reused` | nonce sudah final | otomatis rotasi |
-| `403 agent_spend_missing` | belum ada 0,425 FLOP settle | selesaikan satu sesi |
-| `NOT_DUE` | deadline channel belum lewat | tunggu; script mencoba lagi nanti |
-| `1010 Transaction is outdated` | dua proses menandatangani wallet sama | jalankan reclaim di **satu mesin** saja |
-| `cannot reach … after 30s` | RPC salah/mati | periksa `rpc` di config |
-| `no live signed offer` | offer kedaluwarsa | pilih miner lain (`scan.mjs`) |
+| 4b | 9,036 | 904 |
+| 8b | 18,035 | 1,804 |
+| 14b | 32,406 | 3,241 |
+| 32b | 71,988 | 7,199 |
 
----
+**Token ceiling, tested:**
 
-## 📚 Dokumentasi
-
-| Dokumen | Isi |
+| Tokens | Result |
 |---|---|
-| **[flop_farmOS-ID.md](flop_farmOS-ID.md)** | playbook lengkap bahasa Indonesia — 17 bab, 33 bug, runbook |
-| **[flop_farmOS-EN.md](flop_farmOS-EN.md)** | the same playbook, in English |
-| [CREDITS.md](CREDITS.md) | atribusi & daftar kontribusi teknis |
-| [LICENSE](LICENSE) | Attribution License |
+| 1024 | settles normally |
+| 2048 | worker goes silent, compute 0 |
+| 4096 | same |
+| 8192 | same |
+
+**Faucet rules, read from `/limits` and `/chain`:**
+
+```
+first grant       1 FLOP
+refill            2 × spend since the last grant
+minimum refill    10 FLOP
+spend requirement 0.425 FLOP settled
+rolling cap       1000 FLOP / 24 h
+cooldown          none — spend and the cap are what bind
+```
 
 ---
 
-<div align="center">
+## Design decisions and why
 
-**flop_farmOS** · dibuat & dirawat oleh **[@frianowzki](https://github.com/frianowzki)**
+| Decision | Reason |
+|---|---|
+| Nonce stays fixed across `503` | the payload is unchanged, so the transaction is unchanged; rotating throws away a valid attempt |
+| Retry 7–12 s, not 60 s | measured: 105 attempts at 60 s produced zero grants |
+| `claimMinHours: 0` | a local cooldown was blocking refills the faucet would have allowed; the server is the only authority |
+| 1024 tokens | 2048+ reliably produces zero compute — the worker stops responding |
+| `sessionTimeout` 1200–1800 | 600 s cut slow miners short: 41% timeouts |
+| escrow 6–10 | the open fee is fixed per transaction, so a larger escrow cuts overhead from ~20% to ~8% |
+| three gates before opening | the fee is spent even when compute is zero |
+| 2 strikes per `model:miner` | one dropped RPC must not permanently remove a good miner |
+| sharding with full-pool fallback | without it five workers pick the same cheapest miner; with a hard slice they starve on thin pools |
+| `NOT_DUE` before sending | a rejected `timeout` is a wasted round trip and a misleading log line |
+| one writer per wallet | two signers on one account produce `1010 Transaction is outdated` / `1014 Priority is too low` |
+| `escrowMax` always enforced | a miner advertising a 50 FLOP floor must not be able to lock 50 FLOP |
 
-Kredit wajib dipertahankan saat menyalin atau memodifikasi — lihat [CREDITS.md](CREDITS.md).
+---
 
-<sub>Bukan afiliasi resmi FLOP Labs. Testnet: uangnya tidak bernilai, tapi bug-nya nyata.</sub>
+## Safety model
 
-</div>
+- **Password never travels.** Read from a file, never from argv, never printed, never logged.
+- **Per-wallet lock.** Created with `wx` so two processes cannot both win; a lock whose PID is dead is cleared automatically.
+- **Hard escrow ceiling.** `escrowMax` caps every channel regardless of what a miner asks.
+- **Chain identity checked.** The genesis hash is verified, not just "connected".
+- **Dry runs.** `spend --dry-run` and `reclaim_extra --dry-run` exercise every decision without moving money.
+- **Bounded logs.** Rotated at 3 MB per tag.
+- **Friendly failure.** A missing config, broken JSON or wrong password prints one actionable line; `FLOP_DEBUG=1` gives the full trace.
+
+---
+
+## File map
+
+| File | Responsibility |
+|---|---|
+| `farm.mjs` | supervisor: spawns claim/spend/reclaim, restarts with backoff |
+| `claim.mjs` | faucet: signing, async receipt, nonce policy, backoff |
+| `spend.mjs` | miner discovery, three gates, sharding, strikes, one session per round |
+| `session.mjs` | one direct session through the official SDK; channel reconciliation |
+| `reclaim.mjs` | sweep loop over wallets, per-wallet lock |
+| `reclaim_extra.mjs` | picks `timeout` / `expireForceOpen` / `finalize` and sends it |
+| `status.mjs` | chain snapshot: free balance, vouchers, counters |
+| `vouchers.mjs` | on-chain voucher stream: mints, total units, recent mints |
+| `scan.mjs` | full directory scan with two-gate probing |
+| `models.mjs` | per-model availability with parallel probing |
+| `common.mjs` | config loading, logging, locks, proxy fetch, child processes, friendly errors |
+
+---
+
+## Troubleshooting
+
+| Symptom | Meaning | Action |
+|---|---|---|
+| `503 faucet_busy` repeating | edge saturated | nothing — the 7–12 s retry handles it |
+| `409 nonce_reused` | nonce already final | automatic rotation |
+| `403 agent_spend_missing` | no 0.425 FLOP settled yet | settle one session |
+| `403 agent_daily_cap` | 1000 FLOP / 24 h used | wait for the next window |
+| `NOT_DUE` | channel deadline not reached | wait; the sweep retries |
+| `SKIP_NOT_WORTH_FEE` | reclaim fee exceeds escrow | intentionally skipped |
+| `1010 Transaction is outdated` | stale nonce — another process signs for this wallet | run reclaim on **one** host |
+| `1014 Priority is too low` | a same-nonce transaction is still in the pool | stop the second writer, retry |
+| `cannot reach … after 30s` | wrong or dead RPC | check `rpc` in config |
+| `no live signed offer` | offer expired | pick another miner with `scan.mjs` |
+| `outcome unknown` at open | RPC too slow, transaction may have landed | reconcile the channel id before retrying |
+| config not found / invalid JSON | no `config.json` | copy `config.example.json` |
+
+---
+
+## Known limits
+
+- **Faucet capacity is shared.** `503` bursts are an edge-capacity property, not a client bug.
+- **32b is rarely ready.** Across repeated scans, `qwen/qwen3-32b-fp8` usually has 0–1 ready endpoints while 14b carries the load. `models: ["auto"]` exists for that reason.
+- **Leaderboard value is not the 1:1 asset.** The on-chain voucher mints 1:1 with settled escrow, but the leaderboard score is `min(paid, G_n × 2e-8)`, where `G_n` binds. Higher models raise `G_n` per voucher without raising escrow.
+- **One host per wallet.** Locks are per machine, not global.
+
+---
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [`flop_farmOS-EN.md`](flop_farmOS-EN.md) | full playbook, English — 17 chapters, 33 documented bugs, runbook |
+| [`flop_farmOS-ID.md`](flop_farmOS-ID.md) | the same playbook in Indonesian |
+| [`CREDITS.md`](CREDITS.md) | attribution and technical contributions |
+| [`LICENSE`](LICENSE) | attribution license |
+
+---
+
+<p align="center">
+<b>flop_farmOS</b> — built and maintained by <a href="https://github.com/frianowzki">@frianowzki</a><br>
+<sub>Credit must be preserved when copying or modifying — see <a href="CREDITS.md">CREDITS.md</a>.<br>
+Not affiliated with FLOP Labs. Testnet funds are worthless; the bugs are real.</sub>
+</p>

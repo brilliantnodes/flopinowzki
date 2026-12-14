@@ -21,10 +21,10 @@
 import { readFileSync } from 'node:fs'
 import { Keyring } from '@polkadot/keyring'
 import { cryptoWaitReady } from '@polkadot/util-crypto'
-import { connectFlopApi, getFlopNetworkProfile } from '@flop-labs/sdk'
-// The bare tx.signAndSend(pair) form is rejected by this runtime as a bad signature;
-// the SDK's own signer is what the chain accepts.
-import { signAndSend as sdkSignAndSend } from './node_modules/@flop-labs/sdk/dist/transaction-signer.js'
+// The bare tx.signAndSend(pair) form is rejected by this runtime as a bad signature; the SDK's own
+// signer is what the chain accepts. Both come from the package root: importing the internal
+// dist/transaction-signer.js worked until the package reorganised its build.
+import { connectFlopApi, getFlopNetworkProfile, signAndSend as sdkSignAndSend } from '@flop-labs/sdk'
 
 process.env.FLOP_RPC_TIMEOUT_MS = process.env.FLOP_RPC_TIMEOUT_MS || '60000'
 const args = process.argv.slice(2)
@@ -107,15 +107,16 @@ async function main() {
     const maxDuration = Number(j.sla?.maxDuration ?? j.maxDuration ?? j.max_duration ?? 0)
     const blocksLeft = openedAt ? openedAt + maxDuration - head : null
     const escrowFlop = Number(BigInt(j.escrow) / 10n ** 12n) / 1e6
-    if (!FORCE && escrowFlop < feeEst * 1.5) {   // net-positive with a 50% margin
-      out({ ok: false, channel: id, state, call, code: 'SKIP_NOT_WORTH_FEE',
-            escrowFlop, feeEstFlop: Number(feeEst.toFixed(4)), multiplier: Number(mult.toFixed(1)) })
-      continue
-    }
-    // a deadline that has not passed cannot be timed out; asking anyway only wastes a round trip
+    // a deadline that has not passed cannot be timed out; checking this first keeps the output
+    // honest (NOT_DUE instead of a fee verdict about a channel nobody may touch yet)
     if (!FORCE && blocksLeft !== null && blocksLeft > 0) {
       out({ ok: false, channel: id, state, call, escrowFlop, code: 'NOT_DUE',
             blocksLeft, message: `waiting ${blocksLeft} block(s) for the deadline` })
+      continue
+    }
+    if (!FORCE && escrowFlop < feeEst * 1.5) {   // net-positive with a 50% margin
+      out({ ok: false, channel: id, state, call, code: 'SKIP_NOT_WORTH_FEE',
+            escrowFlop, feeEstFlop: Number(feeEst.toFixed(4)), multiplier: Number(mult.toFixed(1)) })
       continue
     }
     if (DRY) { out({ ok: true, dryRun: true, channel: id, state, call, escrowFlop,
@@ -123,6 +124,7 @@ async function main() {
                      openedAt, maxDuration, head, blocksLeft }); continue }
 
     let res
+    let retried = false
     for (let attempt = 1; attempt <= 2; attempt++) {
       const tx = api.tx.computeChannel[call](id)
       res = await new Promise((resolve) => {
@@ -146,9 +148,10 @@ async function main() {
       // same account a moment ago. Refetch and try once more before giving up.
       if (res.ok || !/outdated|Stale|Priority is too low/i.test(String(res.message || ''))) break
       if (attempt === 2) break
+      retried = true
       await new Promise((r) => setTimeout(r, 4000))
     }
-    out({ channel: id, state, call, escrowFlop, retried: res && res.code === 'TX_FAILED', ...res })
+    out({ channel: id, state, call, escrowFlop, retried, ...res })
   }
   try { await api.disconnect() } catch {}
 }
