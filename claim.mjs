@@ -1,0 +1,145 @@
+#!/usr/bin/env node
+/**
+ * flop_farmOS — autonomous FLOP Testnet wallet automation
+ * Author & maintainer: @frianowzki
+ *
+ * CREDIT NOTICE (do not remove):
+ * This file is part of flop_farmOS by @frianowzki.
+ * Copying, modifying or redistributing is allowed only with this header intact
+ * and clear attribution to @frianowzki. Removing this notice is not permitted.
+ */
+// claim.mjs — faucet claim for every wallet in config.json (async lane, same nonce on retry).
+//   node claim.mjs --config config.json              (loop, one attempt per minute, all wallets)
+//   node claim.mjs --config config.json --once       (one attempt per wallet, then exit)
+//   node claim.mjs --config config.json --wallet w1  (just one wallet)
+import { readFileSync } from 'node:fs'
+import { Keyring } from '@polkadot/keyring'
+import { cryptoWaitReady } from '@polkadot/util-crypto'
+import { loadConfig, password, log, proxiedFetch, readState, writeState, sleep } from './common.mjs'
+
+const args = process.argv.slice(2)
+const flag = (n, d) => { const i = args.indexOf('--' + n); return i >= 0 ? args[i + 1] : d }
+const ONCE = args.includes('--once')
+const only = flag('wallet', '')
+const cfg = loadConfig(flag('config', 'config.json'))
+const FAUCET = (cfg.faucet || 'https://faucet.flop.network').replace(/\/$/, '')
+const GENESIS = cfg.genesis || '0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800'
+// no local cooldown by default: the faucet itself rejects with agent_spend_missing or
+// agent_daily_cap, and those are the only real limits (refill = 2x spend, cap 1000 FLOP/24h).
+const MIN_HOURS = Number(cfg.claimMinHours ?? 0)
+
+const wallets = cfg.wallets.filter((w) => !only || w.name === only)
+if (!wallets.length) { console.error('no matching wallet in config'); process.exit(1) }
+
+await cryptoWaitReady()
+const kr = new Keyring({ type: 'ed25519', ss58Format: 42 })
+for (const w of wallets) {
+  const pair = kr.addFromJson(JSON.parse(readFileSync(w.keystore, 'utf8')))
+  pair.decodePkcs8(password(w))
+  w.address = pair.address
+  w.sign = (msg) => '0x' + Buffer.from(pair.sign(Buffer.from(msg, 'utf8'))).toString('hex')
+}
+
+function sign(address, nonce) {
+  const w = wallets.find((x) => x.address === address)
+  return w.sign(`flop-faucet-agent/v1|${GENESIS}|${address}|${nonce}`)
+}
+
+async function claimOnce(w) {
+  const st = readState(w, 'claim')
+  const last = Number(st.lastClaim || 0)
+  if (Date.now() - last < MIN_HOURS * 3600e3) {
+    log(w, 'claim', `skip: granted ${Math.round((Date.now() - last) / 3600e3)}h ago`)
+    return 'skip'
+  }
+  if (!st.nonce) {
+    st.nonce = String(Date.now())
+    writeState(w, 'claim', st)
+  }
+  const body = JSON.stringify({ address: w.address, nonce: st.nonce, signature: sign(w.address, st.nonce), async: true })
+  let r
+  try {
+    r = await proxiedFetch(w, `${FAUCET}/v1/testnet/agent-claims`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body, timeoutMs: 30000,
+    })
+  } catch (e) {
+    log(w, 'claim', `network error: ${e.message} — same nonce, retry next minute`)
+    return 'retry'
+  }
+  const text = await r.text()
+  let j = {}
+  try { j = JSON.parse(text) } catch {}
+  if (r.status === 200 || r.status === 202) {
+    log(w, 'claim', `${r.status} ${j.status || 'accepted'} receipt=${(j.receipt || '').slice(0, 18)}`)
+    const receipt = j.receipt || j.receiptId || st.receipt
+    for (let i = 0; i < 40 && receipt; i++) {
+      const wait = Number(r.headers.get('retry-after') || j.retryAfterSeconds || 20)
+      await sleep(Math.min(wait, 60) * 1000)
+      let pr
+      try {
+        pr = await proxiedFetch(w, `${FAUCET}/v1/testnet/agent-claims/status?receipt=${encodeURIComponent(receipt)}`,
+          { headers: { authorization: `Bearer ${receipt}` }, timeoutMs: 25000 })
+      } catch { continue }
+      const pj = await pr.json().catch(() => ({}))
+      if (/included|finalized/i.test(pj.status || '')) {
+        log(w, 'claim', `finalized tx=${(pj.txHash || pj.tx_hash || '')}`)
+        st.lastClaim = Date.now(); st.nonce = null; st.receipt = null
+        writeState(w, 'claim', st)
+        return 'granted'
+      }
+      if (/transfer_failed/i.test(pj.status || '')) {
+        log(w, 'claim', 'transfer_failed — faucet side, will retry later')
+        break
+      }
+    }
+    st.receipt = receipt
+    writeState(w, 'claim', st)
+    log(w, 'claim', 'accepted but not finalized yet — will re-poll next cycle')
+    return 'pending'
+  }
+  if (r.status === 503 || j.reason === 'faucet_busy') {
+    log(w, 'claim', `503 ${j.reason || 'busy'} queue=${j.queue || '?'} — same nonce, retry fast`)
+    return 'retry'
+  }
+  // a nonce that already produced a final result is dead: rotating is the only way forward
+  if (r.status === 409 || /nonce_reused/i.test(text)) {
+    st.nonce = String(Date.now()) + String(Math.floor(Math.random() * 900) + 100)
+    writeState(w, 'claim', st)
+    log(w, 'claim', '409 nonce_reused — rotated to a fresh nonce')
+    return 'retry'
+  }
+  // refusals that need a settle or a new day, not a faster retry
+  if (r.status === 403) {
+    const why = j.reason || j.error || 'refused'
+    log(w, 'claim', `403 ${why}${j.details && j.details.nextEligibleAt ? ' next ' + j.details.nextEligibleAt : ''} — pausing 30 min`)
+    return 'pause'
+  }
+  log(w, 'claim', `${r.status} ${text.slice(0, 160)}`)
+  return 'error'
+}
+
+// measured: a 60 s retry never caught a grant in 105 attempts; 7-12 s with jitter caught it
+// on the 8th. The payload is identical, so retrying fast cannot double-pay.
+const FAST = [7, 9, 12]
+let streak = 0
+
+do {
+  let wait = 20
+  for (const w of wallets) {
+    const r = await claimOnce(w)
+    if (r === 'granted') {
+      streak = 0
+      wait = 180                       // a grant needs a settle before the next one counts
+    } else if (r === 'pause') {
+      wait = 1800                      // spend_missing / daily_cap: stop hammering
+      streak = 0
+    } else if (r === 'retry') {
+      streak++
+      wait = FAST[Math.min(streak - 1, FAST.length - 1)] + Math.random() * 3
+    } else {
+      streak = 0
+    }
+  }
+  if (ONCE) break
+  await sleep(wait * 1000)
+} while (true)

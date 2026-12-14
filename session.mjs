@@ -1,0 +1,204 @@
+#!/usr/bin/env node
+/**
+ * flop_farmOS — autonomous FLOP Testnet wallet automation
+ * Author & maintainer: @frianowzki
+ *
+ * CREDIT NOTICE (do not remove):
+ * This file is part of flop_farmOS by @frianowzki.
+ * Copying, modifying or redistributing is allowed only with this header intact
+ * and clear attribution to @frianowzki. Removing this notice is not permitted.
+ */
+// One paid direct session through the official SDK.
+//
+// Why this exists: the CLI pins its fee ceiling at 50x and has no flag to raise
+// it, so during a testnet fee spike nothing can open. Here the ceiling is a flag,
+// and every stage has a hard timeout instead of hanging forever.
+//
+// The SDK refuses onPrepared (which pins the channel id before submission) unless
+// via=force, so force is the default; pass --via offer to opt out and lose the
+// pre-submission id.
+//
+//   node session.mjs --miner <ss58> --endpoint <url> --model <slug|0xhash> \
+//     --escrow 2 --max-tokens 32768 --fee-ceiling 100 --timeout 300 --json
+//   node session.mjs --reconcile <0xchannelId>
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { Keyring } from '@polkadot/keyring'
+import { cryptoWaitReady } from '@polkadot/util-crypto'
+import { connectFlopApi, getFlopNetworkProfile, runDirectSession } from '@flop-labs/sdk'
+
+// 90 s: the CLI needed this much to survive slow finality, and the SDK path shares it
+process.env.FLOP_RPC_TIMEOUT_MS = process.env.FLOP_RPC_TIMEOUT_MS || '90000'
+
+const args = process.argv.slice(2)
+const flag = (name, def = undefined) => {
+  const i = args.indexOf('--' + name)
+  return i >= 0 ? args[i + 1] : def
+}
+// state lives next to the script, never at an absolute path: a package that only works on
+// one machine is not a package. Override with FLOP_STATE if you want it elsewhere.
+const HERE = dirname(fileURLToPath(import.meta.url))
+const STATE = process.env.FLOP_STATE || join(HERE, 'state')
+const keystore = flag('keystore', 'my-wallet.json')
+const escrow = Number(flag('escrow', '2'))
+const maxTokens = Number(flag('max-tokens', '1024'))   // 1024 is the network ceiling; more stalls the worker
+const feeCeiling = Number(flag('fee-ceiling', '100'))
+const via = flag('via', 'force')
+const timeoutMs = Number(flag('timeout', '300')) * 1000
+const durationSec = Number(flag('duration', '900'))
+const indexerUrl = flag('indexer', 'https://mailbox.testnet.flop.network')
+const password = process.env.FLOP_KEY_PASSWORD
+const DEBUG = args.includes('--debug')
+
+if (DEBUG) {
+  // the SDK talks to miners over fetch; log every call, status and duration so a
+  // stall shows which stage never answers
+  const orig = globalThis.fetch
+  globalThis.fetch = async (url, opts = {}) => {
+    const t0 = Date.now()
+    const u = String(url)
+    try {
+      const res = await orig(url, opts)
+      console.error(`[fetch ${res.status}] ${(opts.method || 'GET').padEnd(5)} ${u.slice(0, 110)} ${Date.now() - t0}ms`)
+      return res
+    } catch (err) {
+      console.error(`[fetch ERR] ${(opts.method || 'GET').padEnd(5)} ${u.slice(0, 110)} ${Date.now() - t0}ms ${String(err?.message || err).slice(0, 120)}`)
+      throw err
+    }
+  }
+  console.error('[debug] fetch logging on')
+}
+
+const out = (o) => console.log(JSON.stringify(o))
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+function decodeChannel(raw) {
+  if (!raw || raw.isNone) return null
+  const j = raw.toJSON()
+  const state = j.state || j.channelState || null
+  return {
+    state: typeof state === 'string' ? state : (state && Object.keys(state)[0]) || 'unknown',
+    escrowRaw: String(j.escrow ?? j.escrowRaw ?? ''),
+    miner: j.miner || null,
+    agent: j.agent || null,
+  }
+}
+
+async function reconcile(api, id) {
+  const [chan, price] = await Promise.all([
+    api.query.computeChannel.channels(id),
+    api.query.computeChannel.channelPricePerGn(id).catch(() => null),
+  ])
+  return { channelId: id, channel: decodeChannel(chan),
+           pricePerGnRaw: price && !price.isNone ? String(price.toString()) : null }
+}
+
+async function feeMultiplier(api) {
+  try {
+    const m = await api.query.transactionPayment.nextFeeMultiplier()
+    return Number(m.toString()) / 1e18
+  } catch { return null }
+}
+
+async function main() {
+  const reconId = flag('reconcile')
+  await cryptoWaitReady()
+  const profile = getFlopNetworkProfile('testnet')
+  const rpcUrl = flag('rpc', profile.rpc)
+  const api = await connectFlopApi(rpcUrl, undefined, { expectedGenesisHash: profile.expectedGenesisHash })
+  try {
+    if (reconId) {
+      out({ ok: true, mode: 'reconcile', fee: await feeMultiplier(api), ...(await reconcile(api, reconId)) })
+      return
+    }
+    const miner = flag('miner'), endpoint = flag('endpoint'), model = flag('model')
+    const prompt = flag('prompt', 'Explain idempotency keys in payment APIs, concretely, in five paragraphs.')
+    if (!miner || !endpoint || !model || !password) {
+      out({ ok: false, code: 'ARGS', message: 'need --miner --endpoint --model and FLOP_KEY_PASSWORD' })
+      process.exitCode = 2
+      return
+    }
+
+    const keyring = new Keyring({ type: 'ed25519', ss58Format: 42 })
+    const account = keyring.addFromJson(JSON.parse(readFileSync(keystore, 'utf8')))
+    account.decodePkcs8(password)
+    const before = (await api.query.system.account(account.address)).data.free.toBigInt()
+    const feeAt = await feeMultiplier(api)
+
+    const started = Date.now()
+    let prepared = null
+    try {
+      mkdirSync(STATE, { recursive: true })
+      const run = runDirectSession({
+        api,
+        signer: account,
+        miner,
+        model,
+        prompt,
+        maxTokens,
+        maxFlop: BigInt(Math.round(escrow * 1e18)),
+        maxDurationSeconds: durationSec,
+        via,
+        endpoint,
+        indexerUrl,
+        maxFeeMultiplierRaw: BigInt(Math.round(feeCeiling)) * 10n ** 18n,
+        ...(via === 'force'
+          ? {
+              onPrepared: async (intent) => {
+                prepared = intent
+                writeFileSync(STATE + '/sdk-intent.json', JSON.stringify(intent, null, 2))
+              },
+            }
+          : {}),
+      })
+      const result = await Promise.race([
+        run,
+        sleep(timeoutMs).then(() => ({ __timeout: true })),
+      ])
+      const after = (await api.query.system.account(account.address)).data.free.toBigInt()
+      if (result && result.__timeout) {
+        const id = prepared?.channelId || null
+        out({
+          ok: false, code: 'TIMEOUT', ms: Date.now() - started, feeAtOpen: feeAt,
+          message: `no settlement within ${timeoutMs / 1000}s`,
+          channelId: id, prepared,
+          reconcile: id ? await reconcile(api, id) : null,
+          spentFlop: Number(before - after) / 1e18,
+        })
+        process.exitCode = 1
+        return
+      }
+      const channel = result?.channel || {}
+      out({
+        ok: true, mode: 'session', ms: Date.now() - started,
+        miner, endpoint, model, escrowFlop: escrow, maxTokens, feeCeiling, via, feeAtOpen: feeAt,
+        channelId: channel.id || channel.channelId || prepared?.channelId || null,
+        state: channel.state || null,
+        spentFlop: Number(before - after) / 1e18,
+        settlement: result?.settlement || null,
+        receipt: result?.receipt || null,
+        reply: typeof result?.reply === 'string' ? result.reply.slice(0, 160) : undefined,
+      })
+    } catch (err) {
+      let after = null
+      try { after = (await api.query.system.account(account.address)).data.free.toBigInt() } catch {}
+      const m = /0x[0-9a-fA-F]{64}/.exec(String(err?.message || ''))
+      const id = err?.channelId || prepared?.channelId || (m ? m[0] : null)
+      let recon = null
+      if (id) { try { recon = await reconcile(api, id) } catch (e) { recon = { error: String(e).slice(0, 120) } } }
+      out({
+        ok: false, code: err?.code || err?.name || 'ERROR',
+        message: String(err?.message || err).slice(0, 400),
+        ms: Date.now() - started, feeAtOpen: feeAt,
+        spentFlop: after === null ? null : Number(before - after) / 1e18,
+        prepared, reconcile: recon,
+      })
+      process.exitCode = 1
+    }
+  } finally {
+    try { await api.disconnect() } catch {}
+  }
+}
+
+await main()

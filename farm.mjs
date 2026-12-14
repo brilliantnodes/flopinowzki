@@ -1,0 +1,63 @@
+#!/usr/bin/env node
+/**
+ * flop_farmOS — autonomous FLOP Testnet wallet automation
+ * Author & maintainer: @frianowzki
+ *
+ * CREDIT NOTICE (do not remove):
+ * This file is part of flop_farmOS by @frianowzki.
+ * Copying, modifying or redistributing is allowed only with this header intact
+ * and clear attribution to @frianowzki. Removing this notice is not permitted.
+ */
+// farm.mjs — all-in-one: starts the three workers side by side, each in its own log.
+//
+//   node farm.mjs --config config.json
+//
+// It runs, per wallet:
+//   claim.mjs   faucet claim loop      (logs -> <wallet folder>/logs/claim.log)
+//   spend.mjs   paid session loop      (logs -> <wallet folder>/logs/spend.log)
+//   reclaim.mjs auto close + refund    (logs -> <wallet folder>/logs/reclaim.log)
+import { join } from 'node:path'
+import { spawn } from 'node:child_process'
+import { loadConfig, stamp, HERE } from './common.mjs'
+
+const args = process.argv.slice(2)
+const flag = (n, d) => { const i = args.indexOf('--' + n); return i >= 0 ? args[i + 1] : d }
+const CONFIG = flag('config', 'config.json')
+const cfg = loadConfig(CONFIG)
+
+const jobs = [
+  { name: 'claim', file: 'claim.mjs', extra: [] },
+  { name: 'spend', file: 'spend.mjs', extra: [] },
+  { name: 'reclaim', file: 'reclaim.mjs', extra: ['--every', String(cfg.reclaimSeconds || 300)] },
+]
+
+const modelLabel = (cfg.models && cfg.models.length ? cfg.models.join(' | ') : cfg.model) || 'qwen/qwen3-32b-fp8'
+console.log(`${stamp()} farm: ${cfg.wallets.length} wallet(s), model ${modelLabel}, ` +
+  `escrow ${cfg.escrow} (max ${cfg.escrowMax}), tokens ${cfg.tokens}`)
+console.log(`${stamp()} farm: ${jobs.map((j) => j.name).join(' + ')} starting`)
+
+const children = new Set()
+const strikes = {}
+
+function start(j) {
+  const p = spawn(process.execPath, [join(HERE, j.file), '--config', CONFIG, ...j.extra], { stdio: 'inherit' })
+  children.add(p)
+  p.on('exit', (code) => {
+    children.delete(p)
+    // a worker that keeps dying (bad config, missing keystore) must slow down, not spin
+    strikes[j.name] = code === 0 ? 0 : (strikes[j.name] || 0) + 1
+    const delay = Math.min(60 * Math.max(strikes[j.name], 1), 300)
+    console.log(`${stamp()} farm: ${j.name} exited (${code}) — restarting in ${delay}s`)
+    setTimeout(() => start(j), delay * 1000).unref()
+  })
+  return p
+}
+
+for (const j of jobs) start(j)
+
+const stop = () => {
+  for (const c of children) { try { c.kill('SIGTERM') } catch {} }
+  setTimeout(() => { for (const c of children) { try { c.kill('SIGKILL') } catch {} } process.exit(0) }, 3000).unref()
+}
+process.on('SIGINT', stop)
+process.on('SIGTERM', stop)

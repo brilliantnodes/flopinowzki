@@ -1,0 +1,10 @@
+wallets/
+*.pass
+config.json
+logs/
+state-*.json
+.lock
+*.lock
+verify.log
+run.log
+node_modules/

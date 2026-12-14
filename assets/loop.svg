@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" width="1200" height="300" role="img" aria-label="flop_farmOS loop: claim, spend, settle, reclaim">
+  <defs>
+    <linearGradient id="bgg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#070b14"/>
+      <stop offset="100%" stop-color="#0c1526"/>
+    </linearGradient>
+    <linearGradient id="a1" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#7ef0c0"/><stop offset="100%" stop-color="#4fd1c5"/>
+    </linearGradient>
+    <linearGradient id="a2" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#5ac8fa"/><stop offset="100%" stop-color="#3b82f6"/>
+    </linearGradient>
+    <linearGradient id="a3" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#b78bfa"/><stop offset="100%" stop-color="#8b5cf6"/>
+    </linearGradient>
+    <linearGradient id="a4" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#fbbf24"/><stop offset="100%" stop-color="#f59e0b"/>
+    </linearGradient>
+    <marker id="ar" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+      <path d="M0 0 L10 5 L0 10 z" fill="#5b7396"/>
+    </marker>
+  </defs>
+
+  <rect width="1200" height="300" fill="url(#bgg)"/>
+
+  <text x="60" y="46" font-family="ui-monospace, Menlo, monospace" font-size="15" fill="#6f88ab">the loop, every 5–30 minutes</text>
+
+  <!-- claim -->
+  <g>
+    <rect x="60" y="90" width="230" height="120" rx="16" fill="#0e1a2c" stroke="url(#a1)" stroke-width="2"/>
+    <text x="84" y="128" font-family="ui-sans-serif, system-ui" font-size="20" font-weight="600" fill="#e6f2ff">1 · claim</text>
+    <text x="84" y="156" font-family="ui-monospace, Menlo, monospace" font-size="13" fill="#8aa3c4">faucet.flop.network</text>
+    <text x="84" y="178" font-family="ui-monospace, Menlo, monospace" font-size="13" fill="#7ef0c0">same nonce · 7–12 s</text>
+    <text x="84" y="198" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="#5f7796">refill = 2× spend</text>
+  </g>
+
+  <!-- spend -->
+  <g>
+    <rect x="340" y="90" width="230" height="120" rx="16" fill="#0e1a2c" stroke="url(#a2)" stroke-width="2"/>
+    <text x="364" y="128" font-family="ui-sans-serif, system-ui" font-size="20" font-weight="600" fill="#e6f2ff">2 · spend</text>
+    <text x="364" y="156" font-family="ui-monospace, Menlo, monospace" font-size="13" fill="#8aa3c4">3 gates</text>
+    <text x="364" y="178" font-family="ui-monospace, Menlo, monospace" font-size="13" fill="#5ac8fa">offer · proof · slot</text>
+    <text x="364" y="198" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="#5f7796">escrow 6–10 · 1024 tok</text>
+  </g>
+
+  <!-- settle -->
+  <g>
+    <rect x="620" y="90" width="230" height="120" rx="16" fill="#0e1a2c" stroke="url(#a3)" stroke-width="2"/>
+    <text x="644" y="128" font-family="ui-sans-serif, system-ui" font-size="20" font-weight="600" fill="#e6f2ff">3 · settle</text>
+    <text x="644" y="156" font-family="ui-monospace, Menlo, monospace" font-size="13" fill="#8aa3c4">verify on chain</text>
+    <text x="644" y="178" font-family="ui-monospace, Menlo, monospace" font-size="13" fill="#b78bfa">aggregateGn</text>
+    <text x="644" y="198" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="#5f7796">voucher 1:1 escrow</text>
+  </g>
+
+  <!-- reclaim -->
+  <g>
+    <rect x="900" y="90" width="230" height="120" rx="16" fill="#0e1a2c" stroke="url(#a4)" stroke-width="2"/>
+    <text x="924" y="128" font-family="ui-sans-serif, system-ui" font-size="20" font-weight="600" fill="#e6f2ff">4 · reclaim</text>
+    <text x="924" y="156" font-family="ui-monospace, Menlo, monospace" font-size="13" fill="#8aa3c4">timeout / finalize</text>
+    <text x="924" y="178" font-family="ui-monospace, Menlo, monospace" font-size="13" fill="#fbbf24">escrow kembali</text>
+    <text x="924" y="198" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="#5f7796">0 hilang · fee saja</text>
+  </g>
+
+  <line x1="292" y1="150" x2="336" y2="150" stroke="#5b7396" stroke-width="2" marker-end="url(#ar)"/>
+  <line x1="572" y1="150" x2="616" y2="150" stroke="#5b7396" stroke-width="2" marker-end="url(#ar)"/>
+  <line x1="852" y1="150" x2="896" y2="150" stroke="#5b7396" stroke-width="2" marker-end="url(#ar)"/>
+
+  <path d="M1015 214 C1015 268, 175 268, 175 214" fill="none" stroke="#31465f" stroke-width="2" stroke-dasharray="6 6" marker-end="url(#ar)"/>
+  <text x="520" y="272" font-family="ui-monospace, Menlo, monospace" font-size="13" fill="#5f7796">saldo turun ke floor → hentikan sesi baru → tunggu grant</text>
+</svg>

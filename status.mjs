@@ -1,0 +1,76 @@
+#!/usr/bin/env node
+/**
+ * flop_farmOS — autonomous FLOP Testnet wallet automation
+ * Author & maintainer: @frianowzki
+ *
+ * CREDIT NOTICE (do not remove):
+ * This file is part of flop_farmOS by @frianowzki.
+ * Copying, modifying or redistributing is allowed only with this header intact
+ * and clear attribution to @frianowzki. Removing this notice is not permitted.
+ */
+// status.mjs — live on-chain snapshot per wallet: free balance, vouchers, channels, last actions.
+//   node status.mjs --config config.json
+//   node status.mjs --config config.json --json
+import { readFileSync } from 'node:fs'
+import { Keyring } from '@polkadot/keyring'
+import { cryptoWaitReady } from '@polkadot/util-crypto'
+import { loadConfig, connect, password, readState, stamp } from './common.mjs'
+
+const args = process.argv.slice(2)
+const flag = (n, d) => { const i = args.indexOf('--' + n); return i >= 0 ? args[i + 1] : d }
+const AS_JSON = args.includes('--json')
+const cfg = loadConfig(flag('config', 'config.json'))
+const RPC = cfg.rpc || 'wss://testnet.flop.network'
+const VOUCHER = cfg.voucherAsset || '0x9eeb574d95c5fec6786b691f65a4b78ca519c5241883113a15418f44f7f076ee'
+const GENESIS = cfg.genesis || '0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800'
+
+await cryptoWaitReady()
+const kr = new Keyring({ type: 'ed25519', ss58Format: 42 })
+for (const w of cfg.wallets) {
+  const pair = kr.addFromJson(JSON.parse(readFileSync(w.keystore, 'utf8')))
+  pair.decodePkcs8(password(w))
+  w.address = pair.address
+}
+
+const api = await connect(RPC)
+const head = await api.rpc.chain.getHeader()
+const genesisOk = (await api.rpc.chain.getBlockHash(0)).toHex() === GENESIS
+
+const rows = []
+for (const w of cfg.wallets) {
+  const acct = await api.query.system.account(w.address)
+  const free = Number(acct.data.free.toString()) / 1e18
+  let vouchers = 0
+  try {
+    const a = await api.query.assets.account(VOUCHER, w.address)
+    if (a && !a.isNone) vouchers = Number(a.unwrap().balance.toString()) / 1e18
+  } catch { /* asset module differs on some builds */ }
+  const spend = readState(w, 'spend')
+  const claim = readState(w, 'claim')
+  rows.push({
+    wallet: w.name,
+    address: w.address,
+    freeFlop: Number(free.toFixed(3)),
+    vouchers: Number(vouchers.toFixed(3)),
+    sessions: spend.sessions || 0,
+    settled: spend.settled || 0,
+    lastClaim: claim.lastClaim ? new Date(claim.lastClaim).toISOString().slice(0, 19) : '-',
+    proxy: w.proxy ? 'yes' : '-',
+  })
+}
+
+if (AS_JSON) {
+  console.log(JSON.stringify({ head: head.number.toNumber(), genesisOk, rows }, null, 2))
+} else {
+  console.log(`${stamp()}  block ${head.number.toNumber()}  genesis ${genesisOk ? 'testnet ok' : 'WRONG NETWORK'}`)
+  console.log(['wallet', 'free FLOP', 'voucher', 'settled/all', 'last claim'].map((s, i) => s.padEnd([10, 11, 9, 12, 20][i])).join(''))
+  for (const r of rows) {
+    console.log([r.wallet, r.freeFlop, r.vouchers, `${r.settled}/${r.sessions}`, r.lastClaim]
+      .map((s, i) => String(s).padEnd([10, 11, 9, 12, 20][i])).join(''))
+  }
+  const tf = rows.reduce((s, r) => s + r.freeFlop, 0)
+  const tv = rows.reduce((s, r) => s + r.vouchers, 0)
+  console.log(`total: ${tf.toFixed(2)} FLOP free · ${tv.toFixed(2)} voucher`)
+}
+
+await api.disconnect()
