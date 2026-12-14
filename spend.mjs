@@ -266,8 +266,12 @@ do {
     if (!existsSync(w.keystore)) { log(w, 'spend', `keystore missing: ${w.keystore}`); continue }
     if (!takeLock(w, 'spend')) { log(w, 'spend', 'another instance is running for this wallet — skip'); continue }
     try {
-      const free = await freeFlop(await addressOf(w))
-      if (free < ESCROW + 2) { log(w, 'spend', `skip: only ${free.toFixed(2)} FLOP free, need ${(ESCROW + 2).toFixed(2)}`); continue }
+      // the pre-flight balance check protects a wallet from opening a session it cannot pay for;
+      // set "requireBalance": false only when something outside this script funds the wallet
+      if (cfg.requireBalance !== false) {
+        const free = await freeFlop(await addressOf(w))
+        if (free < ESCROW + 2) { log(w, 'spend', `skip: only ${free.toFixed(2)} FLOP free, need ${(ESCROW + 2).toFixed(2)}`); continue }
+      }
       await spendOne(w)
     } finally {
       dropLock(w, 'spend')

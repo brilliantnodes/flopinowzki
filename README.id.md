@@ -118,6 +118,7 @@ node farm.mjs --config config.json
 | `maxTriesPerRound` | `3` | jumlah sesi yang boleh dibuka dalam satu putaran sebelum berhenti — tiap percobaan tetap bayar fee |
 | `reclaimSeconds` | `300` | seberapa sering `reclaim.mjs` menyapu |
 | `claimMinHours` | `0` | cooldown lokal. **0 = biar server yang menentukan** |
+| `requireBalance` | `true` | tolak buka sesi yang saldo tidak cukup; isi `false` hanya jika ada pihak lain yang mengisi saldo |
 | `shards` / `shard` | `1` / `0` | bagi kandidat miner antar worker agar tidak berebut miner termurah yang sama |
 | `directories` | 5 bawaan | endpoint direktori miner |
 | `prompt` | acak dari 5 | prompt tetap, bukan acak |
@@ -399,6 +400,11 @@ npm run test:proof  # proof.mjs dibandingkan dengan SDK resmi, per kasus
 `tests/proof.diff.test.mjs` menandatangani proof asli dengan key sr25519 yang dibuat saat tes,
 lalu membandingkan verifier repo ini dengan verifier SDK: byte pesan identik, keputusan identik
 pada delapan bentuk valid, sepuluh pemalsuan, dan tiga kasus salah target.
+
+`tests/money.test.mjs` menjalankan script asli terhadap faucet dan miner lokal, dengan anak
+sesi/reclaim di-stub: sesi settle, sesi gagal (strike + cap putaran), endpoint palsu, penanganan
+claim 503/409/202, dan satu sapuan reclaim. `.github/workflows/test.yml` menjalankan seluruh suite
+di Node 20 dan 22 untuk setiap push.
 
 ---
 

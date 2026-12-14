@@ -118,6 +118,7 @@ node farm.mjs --config config.json
 | `maxTriesPerRound` | `3` | sessions a single round may open before it stops — every attempt pays a fee |
 | `reclaimSeconds` | `300` | how often `reclaim.mjs` sweeps |
 | `claimMinHours` | `0` | local cooldown. **0 = leave it to the server**, the only authority |
+| `requireBalance` | `true` | refuse to open a session the wallet cannot cover; set `false` only when something outside this script funds the wallet |
 | `shards` / `shard` | `1` / `0` | split miner candidates between workers so they stop chasing the same cheapest miner |
 | `directories` | 5 built-in | miner directory endpoints |
 | `prompt` | random of 5 | fixed prompt instead of a random one |
@@ -399,6 +400,11 @@ npm run test:proof  # proof.mjs compared against the official SDK, case by case
 `tests/proof.diff.test.mjs` signs real proofs with generated sr25519 keys and compares this
 repository's verifier against the SDK's own: identical message bytes, identical verdicts on
 eight valid shapes, ten tamperings and three expected-mismatch cases.
+
+`tests/money.test.mjs` drives the real scripts against a local faucet and miner, with the
+session and reclaim children stubbed: a settled session, a failed session (strike + round cap),
+a forged endpoint, 503/409/202 claim handling, and a reclaim sweep. `.github/workflows/test.yml`
+runs the whole suite on Node 20 and 22 for every push.
 
 ---
 
