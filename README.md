@@ -376,6 +376,13 @@ cooldown          none — spend and the cap are what bind
 - **Faucet capacity is shared.** `503` bursts are an edge-capacity property, not a client bug.
 - **32b is rarely ready.** Across repeated scans, `qwen/qwen3-32b-fp8` usually has 0–1 ready endpoints while 14b carries the load. `models: ["auto"]` exists for that reason.
 - **Leaderboard value is not the 1:1 asset.** The on-chain voucher mints 1:1 with settled escrow, but the leaderboard score is `min(paid, G_n × 2e-8)`, where `G_n` binds. Higher models raise `G_n` per voucher without raising escrow.
+- **The enclave key is not bound on chain.** `flopSessionKeys.sessions(miner, enclave)` returned
+  `null` and `sessionCount` `0` for a miner that was serving traffic during this audit, so a
+  registered-key comparison cannot be used as a gate. What the verifier proves is possession of
+  the enclave key, freshness of the challenge, and that the proof names the advertised miner
+  account; a host that copies the account id and signs with its own key can still pass. The real
+  backstop is the chain: the channel opens against the miner's account, so a spoofed endpoint
+  cannot take the escrow — it can only waste one session's fee.
 - **One host per wallet.** Locks are per machine, not global.
 
 ---

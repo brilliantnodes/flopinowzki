@@ -376,6 +376,13 @@ cooldown          tidak ada — yang mengikat adalah spend dan cap
 - **Kapasitas faucet dibagi bersama.** Ledakan `503` adalah sifat kapasitas edge, bukan bug klien.
 - **32b jarang siap.** Dari scan berulang, `qwen/qwen3-32b-fp8` biasanya 0–1 endpoint ready, sedangkan 14b yang menanggung beban. Karena itu ada `models: ["auto"]`.
 - **Nilai leaderboard bukan aset 1:1.** Voucher on-chain dicetak 1:1 dengan escrow yang settle, tetapi skor leaderboard memakai `min(paid, G_n × 2e-8)`, dan `G_n` yang mengikat. Model lebih tinggi menaikkan `G_n` per voucher tanpa menaikkan escrow.
+- **Enclave key tidak terikat on-chain.** `flopSessionKeys.sessions(miner, enclave)` mengembalikan
+  `null` dan `sessionCount` `0` untuk miner yang sedang melayani trafik saat audit ini, jadi
+  perbandingan dengan key terdaftar tidak bisa dipakai sebagai gate. Yang dibuktikan verifier:
+  kepemilikan enclave key, kebaruan challenge, dan bahwa proof menyebut akun miner yang diiklankan;
+  host yang menyalin account id lalu menandatangani dengan key sendiri masih bisa lolos. Penahan
+  sebenarnya adalah chain: channel dibuka atas akun miner, jadi endpoint palsu tidak bisa mengambil
+  escrow — paling banyak membuang satu fee sesi.
 - **Satu host per wallet.** Lock bersifat per mesin, bukan global.
 
 ---

@@ -710,6 +710,7 @@ balance left          : ~200 FLOP
 | 67 | The verifier accepted a `0x`-prefixed signature | looser than the SDK | strict hex, same as the official verifier |
 | 68 | `claimMinHours: "2h"` silently became 0 | `Number("2h")` is NaN | a warning is printed |
 | 69 | `shard` defaulted to -1 while the docs say 0 | slicing needs `>= 0` | defaults aligned |
+| 70 | The enclave key cannot be verified against registration | `flopSessionKeys.sessions(miner, enclave)` is `null` and `sessionCount` is 0 for a live miner | recorded as a boundary; the chain refuses a channel on a spoofed account |
 
 ---
 

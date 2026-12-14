@@ -709,6 +709,7 @@ saldo sisa            : ~200 FLOP
 | 67 | Verifier menerima signature ber-`0x` | lebih longgar dari SDK | hex ketat, sama seperti verifier resmi |
 | 68 | `claimMinHours: "2h"` diam-diam jadi 0 | `Number("2h")` = NaN | peringatan dicetak |
 | 69 | `shard` default -1 padahal dokumen bilang 0 | slicing butuh `>= 0` | default disamakan |
+| 70 | Enclave key tidak bisa diverifikasi ke registrasi | `flopSessionKeys.sessions(miner, enclave)` = `null`, `sessionCount` 0 pada miner yang hidup | dicatat sebagai batas; penahan = chain menolak channel atas akun palsu |
 
 ---
 
