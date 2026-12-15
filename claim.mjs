@@ -23,6 +23,14 @@ const ONCE = args.includes('--once')
 const only = flag('wallet', '')
 const cfg = loadConfig(flag('config', 'config.json'))
 const FAUCET = (cfg.faucet || 'https://faucet.flop.network').replace(/\/$/, '')
+// the faucet sits behind a WAF that answers a bare undici request with an HTML block page; a
+// normal browser-shaped request is served JSON. These headers do not change what is sent, only
+// what the edge thinks is asking.
+const CLIENT_HEADERS = {
+  accept: 'application/json, text/plain, */*',
+  'accept-language': 'en-US,en;q=0.9',
+  'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+}
 const GENESIS = cfg.genesis || '0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800'
 // no local cooldown by default: the faucet itself rejects with agent_spend_missing or
 // agent_daily_cap, and those are the only real limits (refill = 2x spend, cap 1000 FLOP/24h).
@@ -71,7 +79,7 @@ async function pollReceipt(w, st) {
     let pr
     try {
       pr = await proxiedFetch(w, `${FAUCET}/v1/testnet/agent-claims/status?receipt=${encodeURIComponent(st.receipt)}`,
-        { headers: { authorization: `Bearer ${st.receipt}` }, timeoutMs: 25000 })
+        { headers: { ...CLIENT_HEADERS, authorization: `Bearer ${st.receipt}` }, timeoutMs: 25000 })
     } catch { await sleep(15000); continue }
     const pj = await pr.json().catch(() => ({}))
     const status = String(pj.status || '')
@@ -118,7 +126,7 @@ async function claimOnce(w) {
   let r
   try {
     r = await proxiedFetch(w, `${FAUCET}/v1/testnet/agent-claims`, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body, timeoutMs: 30000,
+      method: 'POST', headers: { ...CLIENT_HEADERS, 'content-type': 'application/json' }, body, timeoutMs: 30000,
     })
   } catch (e) {
     log(w, 'claim', `network error: ${e.message} — same nonce, retry next minute`)

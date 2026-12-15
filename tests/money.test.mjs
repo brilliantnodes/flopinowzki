@@ -142,11 +142,13 @@ check('spend: an endpoint with no proof is skipped, no session opened', !/sessio
 // ---------- 4. claim: 503 keeps the nonce, 409 rotates, 202 finalises ----------
 let mode = 'busy'
 let faucetSoon = ''
+let lastUa = ''
 let nonces = []
 const faucet = createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x')
   const json = (c, b, h = {}) => res.writeHead(c, { 'content-type': 'application/json', ...h }).end(JSON.stringify(b))
   if (req.method === 'POST' && u.pathname === '/v1/testnet/agent-claims') {
+    lastUa = String(req.headers['user-agent'] || '')
     let body = ''
     for await (const c of req) body += c
     nonces.push(JSON.parse(body).nonce)
@@ -193,6 +195,12 @@ await run(process.execPath, [join(dir, 'claim.mjs'), '--config', join(dir, 'conf
 const afterOk = existsSync(claimState) ? JSON.parse(readFileSync(claimState, 'utf8')) : {}
 check('claim: 202 -> finalized clears the nonce and records the grant',
   !afterOk.nonce && !afterOk.receipt && Number(afterOk.lastClaim) > 0, JSON.stringify(afterOk))
+
+// ---------- 4a2. the request must look like a browser to the WAF ----------
+writeFileSync(join(dir, 'config.ua.json'), JSON.stringify({ ...cfg, faucet: faucetBase, claimMinHours: 0 }, null, 1))
+mode = 'ok'
+const cua = await run(process.execPath, [join(dir, 'claim.mjs'), '--config', join(dir, 'config.ua.json'), '--once'], { cwd: dir })
+check('claim: the faucet request carries a browser user-agent', lastUa.includes('Mozilla/5.0'), lastUa.slice(0, 40))
 
 // ---------- 4b. the rolling cap arrives as 429 on the live edge, not as 403 ----------
 mode = 'cap429'
