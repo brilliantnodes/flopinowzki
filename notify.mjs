@@ -53,8 +53,9 @@ const KEYBOARD = {
     [{ text: '💰 Balance', callback_data: `a:bal:${IDX}` }, { text: '🎟 Vouchers', callback_data: `a:vou:${IDX}` }],
     [{ text: '🚰 Faucet', callback_data: `a:faucet:${IDX}` }, { text: '⛏ Miners', callback_data: `a:miners:${IDX}` }],
     [{ text: '✅ Settled', callback_data: `a:settled:${IDX}` }, { text: '⏳ Expired', callback_data: `a:expired:${IDX}` }],
-    [{ text: '📊 Full status', callback_data: `a:status:${IDX}` }, { text: '🔁 Refresh', callback_data: `a:home:${IDX}` }],
-    ...(WAKE_URL ? [[{ text: '⚡ Wake / status page', url: WAKE_URL }]] : []),
+    [{ text: '📊 Full status', callback_data: `a:status:${IDX}` }, { text: '🖥 Boxes', callback_data: `a:boxes:${IDX}` }],
+    [{ text: '🔁 Refresh', callback_data: `a:home:${IDX}` }],
+    ...(WAKE_URL ? [[{ text: '⚡ Wake all boxes', url: WAKE_URL }]] : []),
   ],
 }
 
