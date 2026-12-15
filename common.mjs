@@ -37,9 +37,14 @@ process.on('unhandledRejection', (e) => {
 export const HERE = dirname(fileURLToPath(import.meta.url))
 
 // a dead RPC must fail loudly in seconds, not hang forever with no output
-export async function connect(rpc, ms = 30000) {
-  const { ApiPromise, WsProvider } = await import('@polkadot/api')
-  const provider = new WsProvider(rpc)
+export async function connect(rpc, ms = 30000, opts = {}) {
+  const { ApiPromise, WsProvider, HttpProvider } = await import('@polkadot/api')
+  // read-only callers should prefer HTTP: the testnet websocket stalls for tens of seconds while
+  // the same node answers JSON-RPC over HTTPS in a fraction of a second. Subscriptions (tx status)
+  // still need the socket, so this is opt-in.
+  const useHttp = opts.http === true || /^https?:\/\//i.test(rpc)
+  const url = useHttp && /^wss?:/i.test(rpc) ? rpc.replace(/^ws/i, 'http') : rpc
+  const provider = useHttp ? new HttpProvider(url) : new WsProvider(url)
   let timer
   const timeout = new Promise((_, rej) => {
     timer = setTimeout(() => {

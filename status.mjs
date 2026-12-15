@@ -44,7 +44,8 @@ for (const w of cfg.wallets) {
   }
 }
 
-const api = await connect(RPC)
+// read-only: HTTP answers in seconds where the socket stalls
+const api = await connect(RPC, 30000, { http: true })
 const head = await api.rpc.chain.getHeader()
 const genesisOk = (await api.rpc.chain.getBlockHash(0)).toHex() === GENESIS
 
