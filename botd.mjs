@@ -105,7 +105,7 @@ const KEYBOARD = (idx = 0) => ({
     [{ text: '🚰 Faucet', callback_data: `a:faucet:${idx}` }, { text: '⛏ Miners', callback_data: `a:miners:${idx}` }],
     [{ text: '✅ Settled', callback_data: `a:settled:${idx}` }, { text: '⏳ Expired', callback_data: `a:expired:${idx}` }],
     [{ text: '📊 Full status', callback_data: `a:status:${idx}` }, { text: '🖥 Boxes', callback_data: `a:boxes:${idx}` }],
-    [{ text: '🔁 Refresh', callback_data: `a:home:${idx}` }],
+    [{ text: '🧮 Tokens', callback_data: `a:calc:${idx}` }, { text: '🔁 Refresh', callback_data: `a:home:${idx}` }],
     ...(WAKE_URL ? [[{ text: '⚡ Wake / status page', url: WAKE_URL }]] : []),
   ],
 })
@@ -119,7 +119,7 @@ const detailBar = (action, idx) => ({
     [{ text: '🔁 Refresh', callback_data: `a:${action}:${idx}` }],
   ],
 })
-const kbFor = (action, idx) => (['home', 'status', 'boxes'].includes(action) ? KEYBOARD(idx) : detailBar(action, idx))
+const kbFor = (action, idx) => (['home', 'status', 'boxes', 'calc'].includes(action) ? KEYBOARD(idx) : detailBar(action, idx))
 
 // ask the selected box for the page; fall back to this machine's own renderer for the main box
 async function remoteView(idx, action) {
@@ -245,6 +245,58 @@ async function boxesView() {
   return `<b>Boxes</b>\n\n${rows.join('\n')}`
 }
 
+
+// Tokens = your vouchers / every voucher in existence x 1.2 billion. The denominator is the asset's
+// issuance, read from chain, so the estimate moves as the network mints - no snapshot involved.
+const CAMPAIGN_TOKENS = Number(process.env.FLOP_CAMPAIGN_TOKENS || 1_200_000_000)
+
+async function calculator() {
+  const parts = await Promise.all(BOXES.map(async (box) => {
+    const base = String(box.url).replace(/\/$/, '')
+    const tok = box.token ? `?t=${encodeURIComponent(box.token)}` : ''
+    try {
+      const st = await fetch(`${base}/api/status${tok}`, { signal: AbortSignal.timeout(12000) }).then((r) => r.json())
+      return { name: shortName(box.name), vouchers: Number(st?.vouchers || 0) }
+    } catch {
+      return { name: shortName(box.name), vouchers: 0, down: true }
+    }
+  }))
+  const mine = parts.reduce((a, p2) => a + p2.vouchers, 0)
+
+  const raw = await node([join(DIR, 'supply.mjs'), '--json'], 60000)
+  let supply = 0
+  try { supply = JSON.parse(raw.trim().split('\n').pop()).supply } catch {}
+  if (!supply) return '<b>Tokens</b>\nnetwork supply unreadable right now — try Refresh'
+
+  const rate = CAMPAIGN_TOKENS / supply
+  const lines = parts
+    .map((p2) => `   ${esc(p2.name)}: ${p2.vouchers.toFixed(2)}${p2.down ? ' (box silent)' : ''}`)
+    .join('\n')
+  const fmt = (n) => n.toLocaleString('en-US', { maximumFractionDigits: 2 })
+  const at = (v) => fmt(v * rate)
+
+  return `<b>Token calculator</b>
+
+<b>Your vouchers</b>
+${lines}
+   <b>total: ${fmt(mine)}</b>
+
+<b>Network</b>
+   vouchers in existence: ${fmt(supply)}
+   payout pool: ${fmt(CAMPAIGN_TOKENS)} tokens
+   rate: <b>1 voucher = ${rate.toFixed(4)} tokens</b>
+
+<b>If the campaign ended now</b>
+   <b>${at(mine)} tokens</b>  (${((mine / supply) * 100).toFixed(4)}% of all vouchers)
+
+<b>Milestones</b>
+   +100 vouchers  → ${at(mine + 100)}
+   +1,000 vouchers → ${at(mine + 1000)}
+   +10,000 vouchers → ${at(mine + 10000)}
+
+<i>Each mint raises the denominator too, so the rate falls slightly as the network grows.</i>`
+}
+
 async function view(action) {
   switch (action) {
     case 'bal': {
@@ -294,6 +346,8 @@ async function view(action) {
       })
       return `<b>Open channels</b> (${rows.length})\n<pre>${esc(lines.join('\n'))}</pre>`
     }
+    case 'calc':
+      return calculator()
     case 'boxes':
       return boxesView()
     case 'status':
