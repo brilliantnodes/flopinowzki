@@ -943,3 +943,22 @@ Credit must be preserved when copying or modifying — see `CREDITS.md`.
    deadline passes; the fee does not. Hence the 30-minute miner cooldown instead of an instant
    retry.
 
+---
+
+## Appendix B: what the first full day on the live network taught
+
+Four things only showed up once the loop ran against the real testnet for hours.
+
+1. **Three grants per IP per day is the binding limit**, not the 1000 FLOP cap. `perClient` reports
+   `ipGrantsPerDay: 3` and `ipRangeGrantsPerDay: 20`, so the number of rounds is irrelevant; what
+   matters is how much each round spends, because a grant pays twice the spend since the last one.
+2. **The websocket is not the transport for reads.** The same node answered a balance query in
+   ~0.3 s over HTTP and 20-40 s over `wss://`, with timeouts. Every read-only helper goes through
+   HTTP now; only transaction paths keep the socket, because they need subscriptions.
+3. **A settlement can land after the client gives up.** Mints appeared five to thirty minutes after
+   a round reported `outcome unknown`. Waiting 90 seconds and then parking the miner threw away good
+   miners; the grace window is now 10 minutes and anything later is journalled and reconciled.
+4. **Never overwrite a running script.** `cp` truncates the destination in place and bash reads a
+   script incrementally, so a redeploy during a round makes bash parse half a file and die with a
+   syntax error that has nothing to do with the code. `deploy.sh` copies beside the target and
+   renames, which swaps the inode instead.

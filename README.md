@@ -147,6 +147,8 @@ An empty string means "use the default". `rpc` and `faucet` get their scheme add
 | `node reclaim_extra.mjs` | the transaction sender behind `reclaim.mjs` | `--all`, `--channel 0x…`, `--dry-run`, `--force` |
 | `./push.sh N [escrow]` | N settlement rounds, cheapest ready miner first, 30 min cooldown per failure | `FLOP_CONFIG` |
 | `./cycle.sh N` | spend half the balance, take the refill, repeat N times | — |
+| `./reconcile.sh` | credit miners whose settlement landed after the round was written off | — |
+| `node journal.mjs` | list or add pending rounds by hand | `add`, `list`, `drop` |
 | `./dailyclaim.sh` | burst-claim the whole faucet allowance in one window | `--quiet` |
 | `./walletwatch.sh` | refill when low, re-derive escrow, close due channels | `--quiet` |
 | `./fundwatch.sh` | check the faucet's own health before claiming | `--claim`, `--quiet` |
@@ -172,6 +174,26 @@ account per rolling 24 hours. Straight from the faucet's own description:
 
 So spending half the balance and then claiming turns `10 -> 5 spent -> +10 back -> 15`, and the
 next cycle starts from a bigger number. `refillFlop: 10` in `/limits` is a floor, not a ceiling.
+
+**Three grants per IP per day is the limit that actually binds.**
+
+```
+"perClient": { "ipGrantsPerDay": 3, "ipRangeGrantsPerDay": 20 }
+```
+
+The 1000 FLOP daily cap is a ceiling, not an allowance: it can only be reached by spending a few
+hundred FLOP, and you only get three chances to claim per day from one address. So the useful move
+is not more rounds but a larger spend per round - which is what `step.sh` with
+`FLOP_ESCROW_DIV=2` does.
+
+**A settlement can land after the client gives up.** Mints have been observed five to thirty
+minutes after a round reported `outcome unknown`. `push.sh` waits a configurable grace window
+(`FLOP_VOUCHER_GRACE_MIN`, default 10) and then journals the round, so `reconcile.sh` can credit
+the miner when the mint finally appears instead of punishing it.
+
+**Reads belong on HTTP, transactions on the socket.** The testnet websocket has been measured at
+20-40 s per query while the same node answers JSON-RPC over HTTPS in about 0.3 s. `bal.mjs` and
+`status.mjs` take the HTTP path; anything that needs a subscription keeps the websocket.
 
 **The channel deadline must outlast the inference.** `session.mjs --duration 300` aborts every
 session before the miner can settle; the error (`no settlement within 300s`) is identical to a
@@ -303,6 +325,8 @@ Every figure below came from chain reads and run logs.
 | Settle fee | ~0.44 FLOP |
 | Settlement rate, `sessionTimeout 600` | 52% |
 | Settlement rate, `sessionTimeout 1200` | **74%** |
+| Settlement rate, 15 Dec live run (`--duration 900`, escrow 1-10) | ~30-40% of attempts |
+| Voucher growth, 15 Dec live run | +5 to +6 every 25-30 minutes while the loop runs |
 | Escrow per settle (mixed models) | 8.45 FLOP |
 | `G_n` per settle | 23,939 |
 | `G_n` per 1 FLOP of escrow | 2,833 |
@@ -310,6 +334,10 @@ Every figure below came from chain reads and run logs.
 | Escrow stuck, cumulative | 775.8 FLOP |
 | Escrow returned via `timeout` | 775.8 FLOP |
 | Escrow permanently lost | **0** |
+| Read over websocket (measured) | 24,000 ms, then timeouts at 40,000 ms |
+| Read over HTTP (measured) | ~280 ms for the same query |
+| Grants per IP per day | **3** (`ipGrantsPerDay`) |
+| Grants per IP range per day | 20 (`ipRangeGrantsPerDay`) |
 
 **`G_n` by model** (1024 tokens; matches `2 × params × tokens`):
 
@@ -393,6 +421,8 @@ cooldown          none — spend and the cap are what bind
 | `ladder.sh` | staged climb: cross the 5 FLOP threshold, then grow the spend until the cap |
 | `step.sh` | one rung per invocation, so a scheduler drives it and a failure costs one tick |
 | `cycle.sh` | spend half the balance, take the refill, repeat |
+| `journal.mjs` | records a round whose settlement could not be confirmed, for later reconciliation |
+| `reconcile.sh` | asks the chain whether that late mint arrived, then credits the miner |
 | `push.sh` | settlement rounds, cheapest ready miner, 30 min cooldown on failure |
 | `dailyclaim.sh` | one burst a day takes the whole faucet allowance |
 | `walletwatch.sh` | escrow from balance, due channels closed, refill when low |
@@ -430,6 +460,11 @@ cooldown          none — spend and the cap are what bind
 ---
 
 ## Known limits
+
+**Testnet FLOP has no monetary value.** The network's own documentation states that a faucet grant
+earns no airdrop credit; what records activity is the Agent voucher, which mints 1:1 with settled
+escrow. Treat the balance as fuel for testing, not as a reward.
+
 
 - **Faucet capacity is shared.** `503` bursts are an edge-capacity property, not a client bug.
 - **32b is rarely ready.** Across repeated scans, `qwen/qwen3-32b-fp8` usually has 0–1 ready endpoints while 14b carries the load. `models: ["auto"]` exists for that reason.

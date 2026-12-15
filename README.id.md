@@ -147,6 +147,8 @@ String kosong berarti "pakai default". `rpc` dan `faucet` otomatis diberi skema 
 | `node reclaim_extra.mjs` | pengirim transaksi di balik `reclaim.mjs` | `--all`, `--channel 0x…`, `--dry-run`, `--force` |
 | `./push.sh N [escrow]` | N ronde settlement, miner termurah dulu, gagal = cooldown 30 menit | `FLOP_CONFIG` |
 | `./cycle.sh N` | belanja separuh saldo, ambil refill, ulangi N kali | — |
+| `./reconcile.sh` | kredit miner yang settlement-nya masuk setelah ronde ditutup | — |
+| `node journal.mjs` | daftar atau tambah ronde pending secara manual | `add`, `list`, `drop` |
 | `./dailyclaim.sh` | borong seluruh jatah faucet dalam satu jendela | `--quiet` |
 | `./walletwatch.sh` | isi ulang saat rendah, hitung escrow, tutup channel jatuh tempo | `--quiet` |
 | `./fundwatch.sh` | cek kesehatan faucet sebelum meminta | `--claim`, `--quiet` |
@@ -172,6 +174,25 @@ bergulir. Ini kalimat asli dari faucet:
 
 Jadi belanja separuh saldo lalu claim: `10 -> belanja 5 -> balik 10 -> 15`, dan siklus berikutnya
 mulai dari angka lebih besar. `refillFlop: 10` di `/limits` itu **batas bawah**, bukan batas atas.
+
+**Tiga grant per IP per hari adalah batas yang sebenarnya mengikat.**
+
+```
+"perClient": { "ipGrantsPerDay": 3, "ipRangeGrantsPerDay": 20 }
+```
+
+Cap 1000 FLOP/hari itu plafon, bukan jatah: untuk menyentuhnya harus membelanjakan beberapa ratus
+FLOP, dan dari satu alamat hanya ada tiga kesempatan claim per hari. Jadi yang berguna bukan
+menambah ronde, tapi memperbesar spend per ronde — itulah `step.sh` dengan `FLOP_ESCROW_DIV=2`.
+
+**Settlement bisa masuk setelah klien menyerah.** Mint teramati muncul lima sampai tiga puluh
+menit setelah ronde melaporkan `outcome unknown`. `push.sh` menunggu grace window yang bisa diatur
+(`FLOP_VOUCHER_GRACE_MIN`, default 10), lalu mencatat ronde itu supaya `reconcile.sh` bisa
+mengkredit miner saat mint-nya benar-benar muncul.
+
+**Baca lewat HTTP, transaksi lewat socket.** Websocket testnet terukur 20-40 detik per query,
+sementara node yang sama menjawab JSON-RPC lewat HTTPS sekitar 0,3 detik. `bal.mjs` dan `status.mjs`
+memakai HTTP; apa pun yang butuh subscription tetap memakai websocket.
 
 **Deadline channel harus lebih panjang dari inference-nya.** `session.mjs --duration 300`
 memotong setiap sesi sebelum miner sempat settle; pesannya (`no settlement within 300s`) sama
@@ -304,6 +325,8 @@ Semua angka di bawah berasal dari pembacaan chain dan log nyata.
 | Fee settle | ~0,44 FLOP |
 | Tingkat settle, `sessionTimeout 600` | 52% |
 | Tingkat settle, `sessionTimeout 1200` | **74%** |
+| Tingkat settle, run live 15 Des (`--duration 900`, escrow 1-10) | ~30-40% dari percobaan |
+| Pertumbuhan voucher, run live 15 Des | +5 sampai +6 tiap 25-30 menit selama loop jalan |
 | Escrow per settle (campuran model) | 8,45 FLOP |
 | `G_n` per settle | 23.939 |
 | `G_n` per 1 FLOP escrow | 2.833 |
@@ -311,6 +334,10 @@ Semua angka di bawah berasal dari pembacaan chain dan log nyata.
 | Escrow pernah nyangkut (kumulatif) | 775,8 FLOP |
 | Escrow kembali lewat `timeout` | 775,8 FLOP |
 | Escrow hilang permanen | **0** |
+| Baca lewat websocket (terukur) | 24.000 ms, lalu timeout 40.000 ms |
+| Baca lewat HTTP (terukur) | ~280 ms untuk query yang sama |
+| Grant per IP per hari | **3** (`ipGrantsPerDay`) |
+| Grant per blok IP per hari | 20 (`ipRangeGrantsPerDay`) |
 
 **`G_n` per model** (1024 token; cocok dengan `2 × params × tokens`):
 
@@ -394,6 +421,8 @@ cooldown          tidak ada — yang mengikat adalah spend dan cap
 | `ladder.sh` | tangga bertahap: lewati ambang 5 FLOP, lalu besarkan spend sampai cap |
 | `step.sh` | satu anak tangga per pemanggilan, jadi scheduler yang menggerakkan dan gagal = satu tick |
 | `cycle.sh` | belanja separuh saldo, ambil refill, ulangi |
+| `journal.mjs` | mencatat ronde yang settlement-nya belum terkonfirmasi, untuk rekonsiliasi |
+| `reconcile.sh` | menanyakan ke chain apakah mint telat itu masuk, lalu mengkredit miner |
 | `push.sh` | ronde settlement, miner termurah, cooldown 30 menit saat gagal |
 | `dailyclaim.sh` | sekali sehari borong seluruh jatah faucet |
 | `walletwatch.sh` | escrow dari saldo, tutup channel jatuh tempo, isi ulang saat rendah |
@@ -431,6 +460,11 @@ cooldown          tidak ada — yang mengikat adalah spend dan cap
 ---
 
 ## Batas yang diketahui
+
+**FLOP testnet tidak punya nilai uang.** Dokumentasi jaringan menyatakan grant faucet tidak
+menghasilkan kredit airdrop; yang mencatat aktivitas adalah voucher Agent, yang tercetak 1:1 dengan
+escrow yang settle. Anggap saldo sebagai bahan bakar testing, bukan hadiah.
+
 
 - **Kapasitas faucet dibagi bersama.** Ledakan `503` adalah sifat kapasitas edge, bukan bug klien.
 - **32b jarang siap.** Dari scan berulang, `qwen/qwen3-32b-fp8` biasanya 0–1 endpoint ready, sedangkan 14b yang menanggung beban. Karena itu ada `models: ["auto"]`.

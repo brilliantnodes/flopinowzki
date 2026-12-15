@@ -941,3 +941,23 @@ Kredit wajib dipertahankan saat menyalin atau memodifikasi — lihat `CREDITS.md
 3. **Sesi gagal kehilangan fee buka, bukan escrow.** Escrow kembali saat deadline lewat; fee
    tidak. Karena itu ada cooldown miner 30 menit, bukan retry instan.
 
+---
+
+## Lampiran B: yang diajarkan hari pertama di jaringan hidup
+
+Empat hal baru muncul setelah loop berjalan berjam-jam melawan testnet sungguhan.
+
+1. **Tiga grant per IP per hari adalah batas yang mengikat**, bukan cap 1000 FLOP. `perClient`
+   melaporkan `ipGrantsPerDay: 3` dan `ipRangeGrantsPerDay: 20`, jadi jumlah ronde tidak penting;
+   yang penting besar spend per ronde, karena grant membayar dua kali spend sejak grant terakhir.
+2. **Websocket bukan transport untuk baca.** Node yang sama menjawab query saldo ~0,3 detik lewat
+   HTTP dan 20-40 detik lewat `wss://`, bahkan timeout. Semua helper read-only sekarang lewat HTTP;
+   hanya jalur transaksi yang tetap memakai socket karena butuh subscription.
+3. **Settlement bisa masuk setelah klien menyerah.** Mint muncul lima sampai tiga puluh menit
+   setelah ronde melaporkan `outcome unknown`. Menunggu 90 detik lalu memarkir miner berarti
+   membuang miner bagus; grace window sekarang 10 menit, dan yang lebih telat dicatat lalu
+   direkonsiliasi.
+4. **Jangan menimpa skrip yang sedang berjalan.** `cp` memotong file tujuan di tempat dan bash
+   membaca skrip bertahap, jadi redeploy saat ronde berjalan membuat bash membaca setengah file dan
+   mati dengan syntax error yang tidak ada hubungannya dengan kode. `deploy.sh` menyalin di samping
+   target lalu rename, sehingga inode-nya bertukar.
