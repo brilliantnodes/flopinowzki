@@ -141,6 +141,7 @@ check('spend: an endpoint with no proof is skipped, no session opened', !/sessio
 
 // ---------- 4. claim: 503 keeps the nonce, 409 rotates, 202 finalises ----------
 let mode = 'busy'
+let faucetSoon = ''
 let nonces = []
 const faucet = createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x')
@@ -151,6 +152,9 @@ const faucet = createServer(async (req, res) => {
     nonces.push(JSON.parse(body).nonce)
     if (mode === 'busy') return json(503, { reason: 'faucet_busy', queue: 'busy' }, { 'retry-after': '1' })
     if (mode === 'nonce') return json(409, { reason: 'nonce_reused' })
+    if (mode === 'cap429') return json(429, { success: false, error: 'Agent grant limit is 1000 FLOP per account per rolling 24 hours' })
+    if (mode === 'capSoon') return json(429, { success: false, reason: 'agent_daily_cap', error: `Agent grant limit is 1000 FLOP per account per rolling 24 hours; this account can claim again at ${faucetSoon}` })
+    if (mode === 'spend403') return json(403, { reason: 'agent_spend_missing' })
     if (mode === 'ok') return json(202, { status: 'pending', receipt: 'r1' })
     return json(500, {})
   }
@@ -183,6 +187,25 @@ await run(process.execPath, [join(dir, 'claim.mjs'), '--config', join(dir, 'conf
 const afterOk = existsSync(claimState) ? JSON.parse(readFileSync(claimState, 'utf8')) : {}
 check('claim: 202 -> finalized clears the nonce and records the grant',
   !afterOk.nonce && !afterOk.receipt && Number(afterOk.lastClaim) > 0, JSON.stringify(afterOk))
+
+// ---------- 4b. the rolling cap arrives as 429 on the live edge, not as 403 ----------
+mode = 'cap429'
+const c4 = await run(process.execPath, [join(dir, 'claim.mjs'), '--config', join(dir, 'config.claim.json'), '--once'], { cwd: dir })
+check('claim: a 429 daily cap pauses instead of hammering',
+  /daily cap/.test(c4.out) && /waiting|pausing/.test(c4.out), c4.out.split('\n').filter(Boolean).slice(-1)[0])
+
+mode = 'spend403'
+const c5 = await run(process.execPath, [join(dir, 'claim.mjs'), '--config', join(dir, 'config.claim.json'), '--once'], { cwd: dir })
+check('claim: a 403 spend requirement pauses too',
+  /spend required/.test(c5.out) && /waiting|pausing/.test(c5.out), c5.out.split('\n').filter(Boolean).slice(-1)[0])
+
+// ---------- 4c. a cap answer that names a nearby time must not wait half an hour ----------
+const soon = new Date(Date.now() + 3000).toISOString()
+faucetSoon = soon
+mode = 'capSoon'
+const c6 = await run(process.execPath, [join(dir, 'claim.mjs'), '--config', join(dir, 'config.claim.json'), '--once'], { cwd: dir })
+check('claim: a cap answer that names a time waits for that time, not 30 minutes',
+  /waiting ([0-9]|[1-9][0-9])s/.test(c6.out), c6.out.split('\n').filter(Boolean).slice(-1)[0])
 
 // ---------- 5. reclaim: a closed channel is reported, rpc is forwarded ----------
 writeFileSync(join(dir, 'reclaim_extra.mjs'),

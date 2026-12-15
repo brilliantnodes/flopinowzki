@@ -101,7 +101,7 @@ async function claimOnce(w) {
   const last = Number(st.lastClaim || 0)
   if (Date.now() - last < MIN_HOURS * 3600e3) {
     log(w, 'claim', `skip: granted ${Math.round((Date.now() - last) / 3600e3)}h ago`)
-    return 'skip'
+    return { r: 'skip' }
   }
   if (!st.nonce) {
     st.nonce = String(Date.now())
@@ -122,7 +122,7 @@ async function claimOnce(w) {
     })
   } catch (e) {
     log(w, 'claim', `network error: ${e.message} — same nonce, retry next minute`)
-    return 'retry'
+    return { r: 'retry' }
   }
   let text = ''
   let j = {}
@@ -135,29 +135,29 @@ async function claimOnce(w) {
       st.lastClaim = Date.now(); st.nonce = null; st.receipt = null
       writeState(w, 'claim', st)
       log(w, 'claim', `200 granted tx=${j.txHash || j.tx_hash || '?'}`)
-      return 'granted'
+      return { r: 'granted' }
     }
     const receipt = j.receipt || j.receiptId || st.receipt
     log(w, 'claim', `${r.status} ${j.status || 'accepted'} receipt=${(receipt || '').slice(0, 18)}`)
-    if (!receipt) { log(w, 'claim', 'accepted without a receipt — will retry'); return 'retry' }
+    if (!receipt) { log(w, 'claim', 'accepted without a receipt — will retry'); return { r: 'retry' } }
     st.receipt = receipt
     writeState(w, 'claim', st)
     const res = await pollReceipt(w, st)
-    if (res === 'granted') return 'granted'
-    if (res === 'failed') return 'error'
+    if (res === 'granted') return { r: 'granted' }
+    if (res === 'failed') return { r: 'error' }
     log(w, 'claim', 'accepted but not finalized yet — will re-poll next cycle')
-    return 'pending'
+    return { r: 'pending' }
   }
   if (r.status === 503 || j.reason === 'faucet_busy') {
     log(w, 'claim', `503 ${j.reason || 'busy'} queue=${j.queue || '?'} — same nonce, retry fast`)
-    return 'retry'
+    return { r: 'retry' }
   }
   // a nonce that already produced a final result is dead: rotating is the only way forward
   if (r.status === 409 || /nonce_reused/i.test(text)) {
     st.nonce = String(Date.now()) + String(Math.floor(Math.random() * 900) + 100)
     writeState(w, 'claim', st)
     log(w, 'claim', '409 nonce_reused — rotated to a fresh nonce')
-    return 'retry'
+    return { r: 'retry' }
   }
   // refusals that need a settle or a new day, not a faster retry. The faucet reports the rolling
   // cap as 403 or as 429 depending on the edge in front of it; both mean "come back later", and
@@ -166,16 +166,21 @@ async function claimOnce(w) {
   const capped = /agent_daily_cap|grant limit|per rolling 24 hours/.test(capText)
   const needsSpend = /agent_spend_missing/.test(capText)
   if (r.status === 403 || r.status === 429 || capped || needsSpend) {
-    if (capped || needsSpend || r.status === 403) {
-      const next = (j.details && j.details.nextEligibleAt) || j.nextEligibleAt
-        || (String(j.error || '').match(/[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z/) || [])[0] || ''
-      const why = capped ? 'daily cap' : needsSpend ? 'spend required' : (j.reason || j.error || 'refused')
-      log(w, 'claim', `${r.status} ${why}${next ? ' — next ' + next : ''} — pausing 30 min`)
-      return 'pause'
+    const next = (j.details && j.details.nextEligibleAt) || j.nextEligibleAt
+      || (String(j.error || '').match(/[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z/) || [])[0] || ''
+    const why = capped ? 'daily cap' : needsSpend ? 'spend required' : (j.reason || j.error || 'refused')
+    // the faucet usually names the exact second the window reopens: waiting a flat 30 minutes
+    // missed a window that was 14 seconds away
+    let waitMs = 1800e3
+    if (next) {
+      const t = Date.parse(next)
+      if (Number.isFinite(t)) waitMs = Math.min(1800e3, Math.max(10e3, t - Date.now() + 2000))
     }
+    log(w, 'claim', `${r.status} ${why}${next ? ' — next ' + next : ''} — waiting ${Math.round(waitMs / 1000)}s`)
+    return { r: 'pause', wait: waitMs }
   }
   log(w, 'claim', `${r.status} ${text.slice(0, 160)}`)
-  return 'error'
+  return { r: 'error' }
 }
 
 // measured: a 60 s retry never caught a grant in 105 attempts; 7-12 s with jitter caught it
@@ -189,16 +194,17 @@ do {
   await Promise.all(usable.map(async (w) => {
     const st = state.get(w.name)
     if (Date.now() < st.until) { next = Math.min(next, Math.max(1, (st.until - Date.now()) / 1000)); return }
-    let r
+    let out
     try {
       if (!takeLock(w, 'claim')) { log(w, 'claim', 'another claim is running for this wallet — skip'); return }
-      try { r = await claimOnce(w) } finally { dropLock(w, 'claim') }
+      try { out = await claimOnce(w) } finally { dropLock(w, 'claim') }
     } catch (e) {
       log(w, 'claim', `unexpected: ${String(e && e.message || e).slice(0, 120)}`)
-      r = 'error'
+      out = { r: 'error' }
     }
+    const r = out && out.r
     if (r === 'granted') { st.streak = 0; st.until = Date.now() + 180e3 }
-    else if (r === 'pause') { st.streak = 0; st.until = Date.now() + 1800e3 }
+    else if (r === 'pause') { st.streak = 0; st.until = Date.now() + (out.wait || 1800e3); next = Math.min(next, (out.wait || 1800e3) / 1000) }
     else if (r === 'retry') {
       st.streak++
       const wait = FAST[Math.min(st.streak - 1, FAST.length - 1)] + Math.random() * 3
