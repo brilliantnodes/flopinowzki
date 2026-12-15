@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const STATE = process.env.FLOP_STATE || HERE
 const FILE = join(STATE, 'miner-cooldown.json')
+const STATS = join(STATE, 'miner-stats.json')
 const READY = join(HERE, 'ready-miners.json')
 const PARK_MS = 30 * 60 * 1000
 const now = Date.now()
@@ -38,8 +39,24 @@ if (args[0] === '--failed' && args[1]) {
   const o = load(); o[args[1]] = String(now + PARK_MS); save(o)
   console.log(`parked ${args[1].slice(0, 12)}... for 30 min`); process.exit(0)
 }
+const loadStats = () => {
+  if (!existsSync(STATS)) return {}
+  try { const o = JSON.parse(readFileSync(STATS, 'utf8')); return o && typeof o === 'object' ? o : {} }
+  catch { return {} }
+}
+const saveStats = (o) => {
+  const tmp = `${STATS}.${process.pid}.tmp`
+  writeFileSync(tmp, JSON.stringify(o, null, 1))
+  renameSync(tmp, STATS)
+}
+
 if (args[0] === '--ok' && args[1]) {
   const o = load(); if (o[args[1]]) { delete o[args[1]]; save(o) }
+  // a miner that settles is worth remembering: the same machines tend to keep settling, while a
+  // rotation that forgets this keeps walking back into the ones that never answer
+  const s = loadStats()
+  s[args[1]] = { ok: ((s[args[1]] || {}).ok || 0) + 1, fail: (s[args[1]] || {}).fail || 0 }
+  saveStats(s)
   process.exit(0)
 }
 
@@ -55,7 +72,12 @@ try {
 
 if (!ready.length) { console.error('no ready miners - run scan.mjs first'); process.exit(1) }
 
+const stats = loadStats()
 const open = ready.filter((r) => !cooldown[r.miner]).sort((a, b) => {
+    // proven settlers first, then the cheapest floor
+    const sa = (stats[a.miner] || {}).ok || 0
+    const sb = (stats[b.miner] || {}).ok || 0
+    if (sa !== sb) return sb - sa
     const fa = Number.isFinite(a.floor) ? a.floor : 9
     const fb = Number.isFinite(b.floor) ? b.floor : 9
     return fa - fb

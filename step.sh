@@ -15,6 +15,9 @@
 #   ./step.sh 16         force a specific escrow
 FLOP_DIR=${FLOP_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}
 FLOP_STATE=${FLOP_STATE:-$FLOP_DIR}
+# exported so every child (journal, pick, bal, vouchers) agrees on one state directory
+export FLOP_STATE
+export FLOP_DIR
 CFG=${FLOP_CONFIG:-config.json}
 KS=${FLOP_KEYSTORE:-wallets/my-wallet.json}
 set -uo pipefail

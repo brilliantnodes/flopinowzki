@@ -18,6 +18,9 @@
 #   ./ladder.sh "1 2 4 8" 6 800    custom ladder, sessions per stage, balance target
 FLOP_DIR=${FLOP_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}
 FLOP_STATE=${FLOP_STATE:-$FLOP_DIR}
+# exported so every child (journal, pick, bal, vouchers) agrees on one state directory
+export FLOP_STATE
+export FLOP_DIR
 CFG=${FLOP_CONFIG:-config.json}
 KS=${FLOP_KEYSTORE:-wallets/my-wallet.json}
 set -uo pipefail

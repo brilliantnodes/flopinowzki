@@ -17,6 +17,9 @@
 #   ./push.sh <rounds> [escrow]
 FLOP_DIR=${FLOP_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}
 FLOP_STATE=${FLOP_STATE:-$FLOP_DIR}
+# exported so every child (journal, pick, bal, vouchers) agrees on one state directory
+export FLOP_STATE
+export FLOP_DIR
 set -uo pipefail
 cd "$FLOP_DIR" || exit 1
 
@@ -82,7 +85,8 @@ for i in $(seq 1 "$ROUNDS"); do
   if [ "$settled" = "0" ] && [ -n "$v0" ]; then
     # observed latency between the client giving up and the mint landing has been minutes, not
     # seconds: +8 at 13:08 and +7 at 14:11 both arrived well after the round had been written off
-    for _ in 1 2 3 4 5 6 7 8 9 10; do
+    grace_checks=$(( ${FLOP_VOUCHER_GRACE_MIN:-10} * 2 ))
+    for _ in $(seq 1 "$grace_checks"); do
       sleep 30
       v1=$(node "$FLOP_DIR/vouchers.mjs" --config "$CFG" --total 2>/dev/null | tail -1)
       if [ -n "$v1" ] && [ "$v1" != "$v0" ]; then
@@ -97,8 +101,10 @@ for i in $(seq 1 "$ROUNDS"); do
     node "$FLOP_DIR/pick.mjs" --ok "$miner" >/dev/null 2>&1
     echo "  settled"
   else
-    echo "  no settlement and no voucher mint - parking this miner for 30 min"
+    echo "  no settlement and no voucher mint - parking this miner for 30 min, journalled for a late mint"
     node "$FLOP_DIR/pick.mjs" --failed "$miner" >/dev/null 2>&1
+    # the mint can land minutes later; reconcile.sh credits the miner when it does
+    node "$FLOP_DIR/journal.mjs" add "$miner" "$ep" "${v0:-}" '' 2>/dev/null || true
   fi
 done
 

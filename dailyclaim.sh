@@ -15,6 +15,9 @@
 #   ./dailyclaim.sh --quiet    same, print only the summary line
 FLOP_DIR=${FLOP_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}
 FLOP_STATE=${FLOP_STATE:-$FLOP_DIR}
+# exported so every child (journal, pick, bal, vouchers) agrees on one state directory
+export FLOP_STATE
+export FLOP_DIR
 set -uo pipefail
 cd "$FLOP_DIR" || exit 1
 
