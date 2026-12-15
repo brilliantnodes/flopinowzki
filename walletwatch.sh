@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# walletwatch.sh — keep the wallet working without being asked.
+#
+# Three jobs, in order of urgency:
+#   1. balance under 2 FLOP  -> ask the faucet for a refill (it may refuse; that is fine)
+#   2. balance healthy       -> re-derive the escrow from the balance and write it into the configs
+#   3. every run             -> try to close any channel whose deadline has passed
+#
+# Escrow rule: half the balance, floored at 1, capped at 25. The floor keeps a session
+# possible on a nearly empty wallet; the cap keeps one slow miner from eating the whole pile.
+#
+#   ./walletwatch.sh            act
+#   ./walletwatch.sh --quiet    act, print only when something was done or changed
+# paths: everything lives next to this script unless FLOP_DIR / FLOP_STATE say otherwise
+FLOP_DIR=${FLOP_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}
+FLOP_STATE=${FLOP_STATE:-$FLOP_DIR}
+set -uo pipefail
+cd $FLOP_DIR || exit 1
+
+QUIET=0; [ "${1:-}" = "--quiet" ] && QUIET=1
+KS=$FLOP_STATE/wallet.json
+LOW=2
+say() { [ "$QUIET" = "1" ] && return 0; echo "$@"; }
+CHANGED=0
+
+BAL=$(node "$FLOP_DIR/bal.mjs" "$KS" 2>/dev/null | tail -1)
+case "$BAL" in ''|*[!0-9.]*) echo "walletwatch: cannot read balance"; exit 1;; esac
+
+# 1. low balance -> faucet
+if awk "BEGIN{exit !($BAL < $LOW)}"; then
+  # the refill is a once-a-day burst (dailyclaim.sh); a dribble of one claim every five
+  # minutes only burns the faucet's per-IP budget and the edge rate limit
+  echo "balance $BAL FLOP < $LOW — waiting for the daily claim burst (dailyclaim.sh)"
+  CHANGED=1
+fi
+
+# 2. escrow from balance
+NEW=$(awk -v b="$BAL" 'BEGIN{e=int(b*0.50); if(e<1)e=1; if(e>25)e=25; print e}')
+for f in config.win2.json config.w0.json config.w1.json; do
+  [ -f "$f" ] || continue
+  CUR=$(python3 -c "import json;print(json.load(open('$f')).get('escrow',0))" 2>/dev/null || echo 0)
+  if [ "$CUR" != "$NEW" ]; then
+    python3 - "$f" "$NEW" <<'PY'
+import json, sys
+p, e = sys.argv[1], int(sys.argv[2])
+c = json.load(open(p)); c['escrow'] = e; c['escrowMax'] = max(e, int(c.get('escrowMax', e)))
+json.dump(c, open(p, 'w'), indent=1)
+PY
+    echo "escrow $CUR -> $NEW in $f (balance $BAL)"
+    CHANGED=1
+  fi
+done
+
+# 3. close channels whose deadline passed
+if [ -f state/sdk-intent.json ]; then
+  CID=$(python3 -c "import json;print((json.load(open('state/sdk-intent.json')) or {}).get('channelId',''))" 2>/dev/null)
+  if [ -n "$CID" ]; then
+    R=$(FLOP_KEY_PASSWORD="$(cat $FLOP_STATE/.keypass)" timeout 240 node reclaim_extra.mjs \
+        --channel "$CID" --keystore "$KS" --rpc wss://testnet.flop.network 2>&1 | tail -1)
+    case "$R" in
+      *'"ok":true'*) echo "reclaimed $CID"; CHANGED=1;;
+      *NOT_DUE*) : ;;   # deadline not reached yet, nothing to report
+      *) say "reclaim: $R";;
+    esac
+  fi
+fi
+
+[ "$CHANGED" = "0" ] && say "balance $BAL FLOP — nothing to do"
+exit 0

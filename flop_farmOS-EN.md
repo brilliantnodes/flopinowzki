@@ -927,3 +927,19 @@ Free to use, but the credit must be preserved in every file and derivative.
 
 **flop_farmOS** · built and maintained by **@frianowzki**
 Credit must be preserved when copying or modifying — see `CREDITS.md`.
+
+---
+
+## Appendix: the three numbers that decide profit and loss
+
+1. **Refill = 2x gross compute-channel spend, minimum 10 FLOP, cap 1000 FLOP per account per
+   rolling 24 h.** `refillFlop: 10` in `/limits` is the floor. Spending half the balance then
+   claiming grows the wallet (`10 -> spend 5 -> +10 -> 15`); claiming without spending qualifies
+   for nothing after the first starter.
+2. **`--duration` must outlast the inference.** At 300 s every session died with
+   `no settlement within 300s` - indistinguishable from a lazy miner, but it was our own clock.
+   900 s settles.
+3. **A failed session loses the open fee, not the escrow.** The escrow comes back when the
+   deadline passes; the fee does not. Hence the 30-minute miner cooldown instead of an instant
+   retry.
+

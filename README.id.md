@@ -145,10 +145,57 @@ String kosong berarti "pakai default". `rpc` dan `faucet` otomatis diberi skema 
 | `node models.mjs` | ketersediaan per model, bukan per endpoint | `--probe 12`, `--json` |
 | `node session.mjs` | buka tepat satu sesi, atau audit satu sesi | `--reconcile 0x…`, `--debug` |
 | `node reclaim_extra.mjs` | pengirim transaksi di balik `reclaim.mjs` | `--all`, `--channel 0x…`, `--dry-run`, `--force` |
+| `./push.sh N [escrow]` | N ronde settlement, miner termurah dulu, gagal = cooldown 30 menit | `FLOP_CONFIG` |
+| `./cycle.sh N` | belanja separuh saldo, ambil refill, ulangi N kali | — |
+| `./dailyclaim.sh` | borong seluruh jatah faucet dalam satu jendela | `--quiet` |
+| `./walletwatch.sh` | isi ulang saat rendah, hitung escrow, tutup channel jatuh tempo | `--quiet` |
+| `./fundwatch.sh` | cek kesehatan faucet sebelum meminta | `--claim`, `--quiet` |
+| `node pick.mjs` | miner berikutnya, melewati yang sedang cooldown | `--ok`, `--failed` |
+| `node bal.mjs` | saldo bebas dalam FLOP, satu baris | `<keystore>` |
 
 Semua perintah menerima `--config <file>`.
 
 ---
+
+---
+
+## Aturan uang yang tidak kelihatan
+
+Tiga angka ini yang menentukan run tumbuh atau terkuras, dan tidak satu pun ada di `--help`.
+
+**Refill = 2x gross spend channel**, minimum 10 FLOP, maksimal 1000 FLOP per akun per 24 jam
+bergulir. Ini kalimat asli dari faucet:
+
+> Refills scale at 2x finalized gross compute-channel spend, with a 10 FLOP minimum and a 1000
+> FLOP per-account rolling 24h cap. Near the cap, refills use the remaining whole-FLOP allowance
+> down to 2 FLOP. Qualifying refills have no address cooldown.
+
+Jadi belanja separuh saldo lalu claim: `10 -> belanja 5 -> balik 10 -> 15`, dan siklus berikutnya
+mulai dari angka lebih besar. `refillFlop: 10` di `/limits` itu **batas bawah**, bukan batas atas.
+
+**Deadline channel harus lebih panjang dari inference-nya.** `session.mjs --duration 300`
+memotong setiap sesi sebelum miner sempat settle; pesannya (`no settlement within 300s`) sama
+persis dengan miner yang tidak menjawab, jadi mudah salah menyalahkan pihak yang salah.
+`--duration 900` settle.
+
+**Sesi gagal itu kehilangan fee buka, bukan escrow.** Escrow kembali saat deadline lewat dan
+channel di-force-close, jadi kegagalan mahal di waktu, bukan di modal. Karena itu miner yang
+gagal diparkir 30 menit, bukan diulang langsung: yang hangus cuma fee, dan mengulang berarti
+membakarnya lagi.
+
+---
+
+## Otomasi yang jalan sendiri
+
+| Skrip | Jadwal | Yang dijaga |
+|---|---|---|
+| `dailyclaim.sh` | sekali sehari, mis. 08:00 | claim cicil yang menghabiskan jatah per-IP |
+| `walletwatch.sh` | tiap 5 menit | escrow melenceng dari saldo, channel jatuh tempo terlewat |
+| `push.sh` | manual atau dari `cycle.sh` | membakar fee di miner yang tidak pernah settle |
+| `fundwatch.sh` | tiap 15 menit | claim saat wallet faucet sendiri kosong |
+
+`walletwatch.sh` menjaga escrow di **separuh saldo** (minimum 1, maksimum 25). Separuh adalah
+ukuran yang selalu memenuhi syarat refill dan masih menyisakan satu ronde kalau sesinya gagal.
 
 ## Cara kerja
 

@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# push.sh — settlement rounds against miners that are actually finishing.
+#
+# Two rules learned the hard way, both from the network's own behaviour:
+#   * never two sessions at once from one wallet - the account nonce collides (1010/1014),
+#     which is why spend.mjs locks per wallet. Throughput comes from escrow size and from
+#     picking miners that settle inside the window, not from stacking processes.
+#   * a miner that opens a channel and never settles burns the open fee and locks the escrow
+#     until the deadline, so it is parked for 30 minutes instead of being retried at once.
+#
+# The channel deadline (--duration) must stay well above the time a miner needs to finish. A
+# 300 s deadline aborted every session before settlement, which looks exactly like a lazy miner
+# but is our own clock: 900 s is the value that settles.
+#
+#   ./push.sh <rounds> [escrow]
+FLOP_DIR=${FLOP_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}
+FLOP_STATE=${FLOP_STATE:-$FLOP_DIR}
+set -uo pipefail
+cd "$FLOP_DIR" || exit 1
+
+ROUNDS=${1:-3}
+CFG=${FLOP_CONFIG:-config.json}
+ESCROW=${2:-$(python3 -c "import json;print(json.load(open('$CFG')).get('escrow',1))" 2>/dev/null || echo 1)}
+KS=${FLOP_KEYSTORE:-my-wallet.json}
+COOLDOWN=$FLOP_STATE/miner-cooldown.json
+
+balance() { node "$FLOP_DIR/bal.mjs" "$KS" 2>/dev/null | tail -1; }
+
+# refresh the ready list if it is older than ten minutes
+if [ ! -f ready-miners.json ] || [ "$(find ready-miners.json -mmin +10 2>/dev/null)" ]; then
+  echo "refreshing the ready-miner list"
+  node scan.mjs --config "$CFG" >/dev/null 2>&1 || echo "  scan failed, using the old list"
+fi
+
+for i in $(seq 1 "$ROUNDS"); do
+  bal=$(balance)
+  case "$bal" in ''|*[!0-9.]*) echo "cannot read balance, stopping"; break;; esac
+  if awk "BEGIN{exit !($bal < $ESCROW + 2)}"; then
+    echo "balance $bal too low for escrow $ESCROW, stopping"; break
+  fi
+
+  pick=$(node "$FLOP_DIR/pick.mjs" 2>&1)
+  case "$pick" in
+    *"|"*) : ;;
+    *) echo "$pick"; break;;
+  esac
+  miner=${pick%%|*}; rest=${pick#*|}; ep=${rest%%|*}; rest=${rest#*|}; model=${rest%%|*}; floor=${rest##*|}
+
+  echo "round $i/$ROUNDS - $ep (floor $floor) - balance $bal FLOP - escrow $ESCROW"
+  out=$(FLOP_KEY_PASSWORD="${FLOP_KEY_PASSWORD:-$(cat "$FLOP_STATE/.keypass" 2>/dev/null)}" \
+        timeout 640 node session.mjs --keystore "$KS" \
+        --miner "$miner" --endpoint "$ep" --model "$model" \
+        --escrow "$ESCROW" --max-tokens 512 --timeout 600 --duration 900 --fee-ceiling 86 2>&1 \
+        | grep -oE '\{"ok":[^\n]{0,160}' | tail -1)
+
+  case "$out" in
+    *'"ok":true'*)
+      echo "  settled"
+      node "$FLOP_DIR/pick.mjs" --ok "$miner" >/dev/null 2>&1
+      ;;
+    *TIMEOUT*|*"outcome unknown"*|*DirectSessionError*)
+      echo "  no settlement - parking this miner for 30 min"
+      node "$FLOP_DIR/pick.mjs" --failed "$miner" >/dev/null 2>&1
+      ;;
+    *)
+      echo "  failed: ${out:0:120}"
+      node "$FLOP_DIR/pick.mjs" --failed "$miner" >/dev/null 2>&1
+      ;;
+  esac
+done
+
+echo "done - balance now $(balance) FLOP"
+[ -f "$COOLDOWN" ] && echo "cooling down: $(python3 -c "import json;print(len(json.load(open('$COOLDOWN'))))" 2>/dev/null) miner(s)"

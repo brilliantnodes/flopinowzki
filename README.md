@@ -145,10 +145,56 @@ An empty string means "use the default". `rpc` and `faucet` get their scheme add
 | `node models.mjs` | per-model availability, not per endpoint | `--probe 12`, `--json` |
 | `node session.mjs` | opens exactly one session, or audits one | `--reconcile 0x…`, `--debug` |
 | `node reclaim_extra.mjs` | the transaction sender behind `reclaim.mjs` | `--all`, `--channel 0x…`, `--dry-run`, `--force` |
+| `./push.sh N [escrow]` | N settlement rounds, cheapest ready miner first, 30 min cooldown per failure | `FLOP_CONFIG` |
+| `./cycle.sh N` | spend half the balance, take the refill, repeat N times | — |
+| `./dailyclaim.sh` | burst-claim the whole faucet allowance in one window | `--quiet` |
+| `./walletwatch.sh` | refill when low, re-derive escrow, close due channels | `--quiet` |
+| `./fundwatch.sh` | check the faucet's own health before claiming | `--claim`, `--quiet` |
+| `node pick.mjs` | next miner to try, skipping anyone in cooldown | `--ok`, `--failed` |
+| `node bal.mjs` | free balance in FLOP, one line | `<keystore>` |
 
 Every command accepts `--config <file>`.
 
 ---
+
+---
+
+## Money rules that are not obvious
+
+These three numbers decide whether a run grows or drains, and none of them is in the CLI help.
+
+**The refill is 2x your gross compute-channel spend**, minimum 10 FLOP, capped at 1000 FLOP per
+account per rolling 24 hours. Straight from the faucet's own description:
+
+> Refills scale at 2x finalized gross compute-channel spend, with a 10 FLOP minimum and a 1000
+> FLOP per-account rolling 24h cap. Near the cap, refills use the remaining whole-FLOP allowance
+> down to 2 FLOP. Qualifying refills have no address cooldown.
+
+So spending half the balance and then claiming turns `10 -> 5 spent -> +10 back -> 15`, and the
+next cycle starts from a bigger number. `refillFlop: 10` in `/limits` is a floor, not a ceiling.
+
+**The channel deadline must outlast the inference.** `session.mjs --duration 300` aborts every
+session before the miner can settle; the error (`no settlement within 300s`) is identical to a
+miner that never answers, so it is easy to blame the wrong side. `--duration 900` settles.
+
+**A failed session costs the open fee, not the escrow.** The escrow returns when the deadline
+passes and the channel is force-closed, so a failure is expensive in time, not in capital. That
+is why a miner that fails is parked for 30 minutes instead of being retried immediately: the fee
+is the only thing you lose, and retrying burns it again.
+
+---
+
+## Automation that runs by itself
+
+| Script | Cadence | What it protects you from |
+|---|---|---|
+| `dailyclaim.sh` | once a day, e.g. 08:00 local | dribbling claims that waste the per-IP budget |
+| `walletwatch.sh` | every 5 minutes | escrow drifting away from the balance, channels expiring unnoticed |
+| `push.sh` | on demand or from `cycle.sh` | burning fees on miners that never settle |
+| `fundwatch.sh` | every 15 minutes | claiming while the faucet's own wallet is empty |
+
+`walletwatch.sh` keeps the escrow at **half the balance** (floor 1, cap 25). Half is the size that
+always qualifies for a refill and still leaves a next round if the session is a total loss.
 
 ## How it works
 

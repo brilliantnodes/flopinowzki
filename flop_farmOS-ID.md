@@ -926,3 +926,18 @@ Bebas dipakai, tetapi kredit wajib dipertahankan di setiap file dan turunannya.
 
 **flop_farmOS** · dibuat & dirawat oleh **@frianowzki**
 Kredit wajib dipertahankan saat menyalin atau memodifikasi — lihat `CREDITS.md`.
+
+---
+
+## Lampiran: tiga angka yang menentukan untung-rugi
+
+1. **Refill = 2x gross spend channel, minimum 10 FLOP, maksimal 1000 FLOP per akun per 24 jam
+   bergulir.** `refillFlop: 10` di `/limits` adalah batas bawah. Belanja separuh saldo lalu
+   claim membuat wallet tumbuh (`10 -> belanja 5 -> +10 -> 15`); claim tanpa belanja tidak
+   memenuhi syarat apa pun setelah starter pertama.
+2. **`--duration` harus lebih panjang dari inference.** Di 300 detik setiap sesi mati dengan
+   `no settlement within 300s` - tidak bisa dibedakan dari miner malas, padahal itu jam kita
+   sendiri. 900 detik settle.
+3. **Sesi gagal kehilangan fee buka, bukan escrow.** Escrow kembali saat deadline lewat; fee
+   tidak. Karena itu ada cooldown miner 30 menit, bukan retry instan.
+
