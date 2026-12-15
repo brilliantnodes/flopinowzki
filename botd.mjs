@@ -47,6 +47,12 @@ const node = (args, ms = 60000) => new Promise((resolve) => {
     (err, stdout) => resolve(err ? '' : String(stdout)))
 })
 
+// shell scripts need bash, not node - passing a .sh to node is what left the balance blank
+const sh = (args, ms = 90000) => new Promise((resolve) => {
+  execFile('bash', args, { cwd: DIR, timeout: ms, maxBuffer: 4 * 1024 * 1024, env: process.env },
+    (err, stdout) => resolve(err ? '' : String(stdout)))
+})
+
 const KEYBOARD = {
   inline_keyboard: [
     [{ text: '💰 Balance', callback_data: 'a:bal' }, { text: '🎟 Vouchers', callback_data: 'a:vou' }],
@@ -66,29 +72,87 @@ const detailBar = (action) => ({
 const kbFor = (action) => (action === 'home' || action === 'status' ? KEYBOARD : detailBar(action))
 
 
+const fx = (n) => Number(n || 0).toFixed(2)
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 const wibAll = (lines) => lines.map((l) => l.replace(/(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}):\d{2}Z?/, (_, d, t) => toWib(`${d} ${t}`)))
 
+// The endpoint nests everything that matters under faucet.agent, and perClient does not exist at
+// all - reading the top level is what printed "cap ?/24h".
+async function limits() {
+  const d = await (await fetch('https://faucet.flop.network/limits', { signal: AbortSignal.timeout(12000) })).json()
+  const f = d.faucet || {}
+  const a = f.agent || {}
+  const q = a.queue || {}
+  const pool = (a.pools || {}).refill || {}
+  return { f, a, q, pool }
+}
+
 async function faucetInfo() {
   try {
-    const d = await (await fetch('https://faucet.flop.network/limits', { signal: AbortSignal.timeout(12000) })).json()
-    const f = d.faucet || {}
-    const q = (f.agent || {}).queue || {}
-    const pc = f.perClient || {}
+    const { f, a, q, pool } = await limits()
+    const pct = pool.limitFlop ? Math.round((pool.remainingFlop / pool.limitFlop) * 100) : null
     return [
       `status <b>${f.status}</b> · funded ${f.funded}`,
-      `queue ${q.waiting ?? '?'} waiting · accepting ${q.accepting}`,
-      `refill ${(f.agent || {}).refillFlop ?? '?'} FLOP · 2x spend · cap ${f.rolling24HourCapFlop ?? '?'}/24h`,
-      `per-IP grants ${pc.ipGrantsPerDay ?? '?'}/day · range ${pc.ipRangeGrantsPerDay ?? '?'}/day`,
+      `queue ${q.waiting ?? '?'} waiting · accepting ${q.accepting ?? '?'}/${q.capacity ?? '?'}`,
+      `refill ${a.refillSpendMultiplier ?? '?'}x spend · cap ${a.rolling24HourCapFlop ?? '?'} FLOP/24h · floor ${a.minimumRefillSpendFlop ?? '?'}`,
+      `refill pool left ${pool.remainingFlop ?? '?'}${pct === null ? '' : ` (${pct}%)`}`,
     ].join('\n')
   } catch { return 'faucet: unreadable right now' }
+}
+
+// The dashboard is the card, not the table status.mjs prints: one aligned line per number, the same
+// shape the hourly card uses, so Back always returns to something that looks like a dashboard.
+async function dashboard() {
+  // the cached reader comes first: it is instant when another view just read the chain, and the
+  // direct read is the fallback rather than the default (a cold read can take a minute on this RPC)
+  // last non-empty line: the output ends with a newline, so a plain pop() returns an empty string
+  const lastLine = (s) => s.split('\n').map((x) => x.trim()).filter(Boolean).pop() || ''
+  let bal = lastLine(await sh([join(DIR, 'balcached.sh'), KS], 90000))
+  if (!/^[0-9.]+$/.test(bal)) bal = lastLine(await node([join(DIR, 'bal.mjs'), KS], 120000))
+  const vou = (await node([join(DIR, 'vouchers.mjs'), '--config', CFG, '--total'], 60000)).trim()
+  const budget = (() => {
+    let spent = 0
+    try { spent = JSON.parse(readFileSync(join(STATE, 'daily-budget.json'), 'utf8')).spent || 0 } catch {}
+    // the faucet's own finalized lines are the authority on how many grants landed today
+    const today = new Date().toISOString().slice(0, 10)
+    let grants = 0
+    try {
+      grants = readFileSync(join(STATE, 'logs', 'win2-claim.log'), 'utf8')
+        .split('\n').filter((l) => l.startsWith(today) && l.includes('finalized')).length
+    } catch {}
+    return { spent, grants }
+  })()
+  const pending = (await node([join(DIR, 'journal.mjs'), 'list'], 30000)).split('\n').filter((l) => l.trim()).length
+  let cool = 0
+  try { cool = Object.keys(JSON.parse(readFileSync(join(STATE, 'miner-cooldown.json'), 'utf8'))).length } catch {}
+  const last = (() => {
+    try {
+      const l = readFileSync(join(STATE, 'logs', 'win2-claim.log'), 'utf8').trim().split('\n').pop() || ''
+      return toWib(l)
+    } catch { return '—' }
+  })()
+  let faucet = 'unreadable'
+  try {
+    const { f, q } = await limits()
+    faucet = `${f.status} · ${q.waiting ?? '?'} waiting`
+  } catch {}
+  const ok = (v) => (v && /^[0-9.]+$/.test(v) ? v : '?')
+  return `<b>FLOP farm</b>
+
+💰 Balance   : <b>${ok(bal)}</b> FLOP
+🎟 Vouchers  : <b>${ok(vou)}</b>
+📊 Today     : ${fx(budget.spent)}/500 FLOP spent · ${budget.grants} grants (max 3/24h)
+⏳ Orders    : ${pending} pending · ${cool} miners cooling
+🚰 Faucet    : ${esc(faucet)}
+🕒 Last claim: ${esc(last)}`
 }
 
 async function view(action) {
   switch (action) {
     case 'bal': {
       const s = await node([join(DIR, 'status.mjs'), '--config', CFG])
-      const rows = s.split('\n').filter((l) => l.trim() && !l.includes('block'))
+      // the table carries UTC timestamps straight from the scripts; the card never shows UTC
+      const rows = wibAll(s.split('\n').filter((l) => l.trim() && !l.includes('block')))
       return `<b>Balance &amp; vouchers</b>\n<pre>${esc(rows.join('\n'))}</pre>`
     }
     case 'vou': {
@@ -133,23 +197,10 @@ async function view(action) {
       return `<b>Open channels</b> (${rows.length})\n<pre>${esc(lines.join('\n'))}</pre>`
     }
     case 'status':
-    default: {
-      const s = await node([join(DIR, 'status.mjs'), '--config', CFG])
-      const rows = s.split('\n').filter((l) => l.trim())
-      const budget = (() => {
-        try {
-          const b = JSON.parse(readFileSync(join(STATE, 'daily-budget.json'), 'utf8'))
-          return `spend ${b.spent}/${process.env.FLOP_DAILY_SPEND_TARGET || 500} FLOP · grants ${b.grants} (max 3/24h)`
-        } catch { return 'spend —' }
-      })()
-      const last = (() => {
-        try {
-          const l = readFileSync(join(STATE, 'logs', 'win2-claim.log'), 'utf8').trim().split('\n').pop() || ''
-          return toWib(l)
-        } catch { return '—' }
-      })()
-      return `<b>FLOP farm</b>\n<pre>${esc(rows.slice(-4).join('\n'))}</pre>\n📊 ${esc(budget)}\n🕒 last claim: ${esc(last)}\n🚰 ${await faucetInfo()}`
-    }
+      return `${await dashboard()}\n\n<b>Faucet detail</b>\n${await faucetInfo()}`
+    case 'home':
+    default:
+      return dashboard()
   }
 }
 
@@ -164,6 +215,14 @@ async function sendHome(chatId, editId) {
 
 const readOffset = () => { try { return Number(readFileSync(OFFSET_FILE, 'utf8').trim()) || 0 } catch { return 0 } }
 const saveOffset = (n) => { try { writeFileSync(OFFSET_FILE, String(n)) } catch {} }
+
+// `node botd.mjs --print <view>` renders a page to stdout and exits: the only way to check a card
+// without poking the bot, and what CI and a human both use before shipping a layout change.
+if (process.argv.includes('--print')) {
+  const which = process.argv[process.argv.indexOf('--print') + 1] || 'home'
+  console.log((await view(which)).replace(/<[^>]+>/g, ''))
+  process.exit(0)
+}
 
 let offset = readOffset()
 let stopping = false
