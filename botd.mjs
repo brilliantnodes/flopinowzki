@@ -53,30 +53,60 @@ const sh = (args, ms = 90000) => new Promise((resolve) => {
     (err, stdout) => resolve(err ? '' : String(stdout)))
 })
 
-// A URL row puts the wake page one tap away inside Telegram: opening it also wakes a paused
-// machine, which a chat message cannot do (the gateway is inside the machine).
+// Every box serves the same pages over its own port, so this daemon is only a router: it asks the
+// box the operator picked and edits one message. That keeps three wallets in one chat without
+// three bots and three polling loops fighting over the same token.
 const WAKE_URL = process.env.FLOP_WAKE_URL || ''
-const KEYBOARD = {
+const BOXES_FILE = join(STATE, 'boxes.json')
+const BOXES = (() => {
+  try {
+    const list = JSON.parse(readFileSync(BOXES_FILE, 'utf8'))
+    if (Array.isArray(list) && list.length) return list
+  } catch {}
+  return [{ name: 'main', url: 'http://127.0.0.1:3000' }]
+})()
+
+const shortName = (name) => String(name).replace(/\(.*\)/, '').trim().slice(0, 12)
+
+const selector = (idx) => BOXES.map((b, i) => [{
+  text: `${i === idx ? '• ' : ''}${shortName(b.name)}`,
+  callback_data: `a:home:${i}`,
+}])
+
+const KEYBOARD = (idx = 0) => ({
   inline_keyboard: [
-    [{ text: '💰 Balance', callback_data: 'a:bal' }, { text: '🎟 Vouchers', callback_data: 'a:vou' }],
-    [{ text: '🚰 Faucet', callback_data: 'a:faucet' }, { text: '⛏ Miners', callback_data: 'a:miners' }],
-    [{ text: '✅ Settled', callback_data: 'a:settled' }, { text: '⏳ Expired', callback_data: 'a:expired' }],
-    [{ text: '📊 Full status', callback_data: 'a:status' }, { text: '🔁 Refresh', callback_data: 'a:home' }],
+    ...selector(idx),
+    [{ text: '💰 Balance', callback_data: `a:bal:${idx}` }, { text: '🎟 Vouchers', callback_data: `a:vou:${idx}` }],
+    [{ text: '🚰 Faucet', callback_data: `a:faucet:${idx}` }, { text: '⛏ Miners', callback_data: `a:miners:${idx}` }],
+    [{ text: '✅ Settled', callback_data: `a:settled:${idx}` }, { text: '⏳ Expired', callback_data: `a:expired:${idx}` }],
+    [{ text: '📊 Full status', callback_data: `a:status:${idx}` }, { text: '🔁 Refresh', callback_data: `a:home:${idx}` }],
     ...(WAKE_URL ? [[{ text: '⚡ Wake / status page', url: WAKE_URL }]] : []),
   ],
-}
-// A detail page is the same message, redrawn: one bar underneath with the way back to the dashboard
-// and a refresh that re-reads the chain. Nothing here sends a second message.
-const detailBar = (action) => ({
+})
+
+// A detail page is the same message, redrawn: the selector stays on top so switching wallet is one
+// tap from anywhere, and the way back is one row below.
+const detailBar = (action, idx) => ({
   inline_keyboard: [
-    [{ text: '⬅️ Back to dashboard', callback_data: 'a:home' }],
-    [{ text: '🔁 Refresh', callback_data: `a:${action}` }],
+    ...selector(idx),
+    [{ text: '⬅️ Back to dashboard', callback_data: `a:home:${idx}` }],
+    [{ text: '🔁 Refresh', callback_data: `a:${action}:${idx}` }],
   ],
 })
-const kbFor = (action) => (action === 'home' || action === 'status' ? KEYBOARD : detailBar(action))
+const kbFor = (action, idx) => (action === 'home' || action === 'status' ? KEYBOARD(idx) : detailBar(action, idx))
 
+// ask the selected box for the page; fall back to this machine's own renderer for the main box
+async function remoteView(idx, action) {
+  const box = BOXES[idx] || BOXES[0]
+  try {
+    const url = `${String(box.url).replace(/\/$/, '')}/api/view?action=${encodeURIComponent(action)}`
+    const r = await fetch(url, { signal: AbortSignal.timeout(30000) })
+    const j = await r.json()
+    if (j && typeof j.text === 'string' && j.text.trim()) return j.text
+  } catch {}
+  return idx === 0 ? view(action) : `<b>${esc(box.name)}</b>\nbox did not answer — try Refresh`
+}
 
-const fx = (n) => Number(n || 0).toFixed(2)
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 const wibAll = (lines) => lines.map((l) => l.replace(/(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}):\d{2}Z?/, (_, d, t) => toWib(`${d} ${t}`)))
 
@@ -209,12 +239,12 @@ async function view(action) {
 }
 
 async function sendHome(chatId, editId) {
-  const text = await view('home')
+  const text = await remoteView(0, 'home')
   if (editId) {
     const r = await api('editMessageText', { chat_id: chatId, message_id: editId, text, parse_mode: 'HTML', reply_markup: KEYBOARD, disable_web_page_preview: true })
     if (r.ok || /not modified/i.test(String(r.description || ''))) return
   }
-  await api('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', reply_markup: KEYBOARD, disable_web_page_preview: true })
+  await api('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', reply_markup: KEYBOARD(0), disable_web_page_preview: true })
 }
 
 const readOffset = () => { try { return Number(readFileSync(OFFSET_FILE, 'utf8').trim()) || 0 } catch { return 0 } }
@@ -250,12 +280,14 @@ while (!stopping) {
 
     if (u.callback_query) {
       const cq = u.callback_query
-      const action = String(cq.data || '').split(':')[1] || 'home'
+      const parts = String(cq.data || '').split(':')
+      const action = parts[1] || 'home'
+      const idx = Math.max(0, Math.min(BOXES.length - 1, Number(parts[2] || 0) || 0))
       await api('answerCallbackQuery', { callback_query_id: cq.id, text: 'reading the chain…' })
-      const text = await view(action)
+      const text = await remoteView(idx, action)
       const r = await api('editMessageText', {
         chat_id: chatId, message_id: cq.message.message_id, text, parse_mode: 'HTML',
-        reply_markup: kbFor(action), disable_web_page_preview: true,
+        reply_markup: kbFor(action, idx), disable_web_page_preview: true,
       })
       // "message is not modified" means the card already says exactly this: answer it as a no-op
       // rather than posting a duplicate message into the chat

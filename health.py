@@ -21,6 +21,7 @@ no RPC call and answers in milliseconds even on a cold start.
 import hmac
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -38,7 +39,7 @@ LOG_DIR = os.path.join(WORK, "logs")
 BAL_CACHE = os.path.join(WORK, ".bal-wallet.cache")
 SEEN = os.path.join(WORK, "tg", "seen.json")
 BUDGET = os.path.join(WORK, "daily-budget.json")
-CLAIM_LOG = os.path.join(WORK, "logs", "win2-claim.log")
+DIR = os.path.join(WORK, "flop_farmOS")
 LIMITS = "https://faucet.flop.network/limits"
 BOXES = os.path.join(WORK, "boxes.json")
 
@@ -202,7 +203,7 @@ def status_snapshot():
 
     today = time.strftime("%Y-%m-%d", time.gmtime())
     try:
-        with open(CLAIM_LOG, "r", encoding="utf-8") as fh:
+        with open(claim_log(), "r", encoding="utf-8") as fh:
             lines = [ln for ln in fh.read().splitlines() if ln.strip()]
         snap["grants"] = sum(1 for ln in lines if ln.startswith(today) and "finalized" in ln)
         if lines:
@@ -254,6 +255,141 @@ def wake_all():
     boxes = load_boxes()
     with ThreadPoolExecutor(max_workers=len(boxes)) as pool:
         return list(pool.map(ping_box, boxes))
+
+
+def claim_log():
+    """The newest *-claim.log: each box names it after its own wallet."""
+    try:
+        files = [os.path.join(WORK, "logs", f) for f in os.listdir(os.path.join(WORK, "logs"))
+                 if f.endswith("-claim.log")]
+        return max(files, key=os.path.getmtime) if files else ""
+    except OSError:
+        return ""
+
+
+def script_env():
+    env = dict(os.environ)
+    env.update({
+        "FLOP_DIR": DIR,
+        "FLOP_STATE": WORK,
+        "FLOP_CONFIG": "config.json",
+        "FLOP_RPC": "https://testnet.flop.network",
+        "PATH": "/usr/local/bin:/usr/bin:/bin",
+        "HOME": "$HOME",
+    })
+    try:
+        with open(os.path.join(DIR, "config.json"), "r", encoding="utf-8") as fh:
+            wallet = (json.load(fh).get("wallets") or [{}])[0]
+        ks = wallet.get("keystore", "")
+        if ks:
+            env["FLOP_KEYSTORE"] = os.path.join(DIR, ks)
+            env["FLOP_PASSFILE"] = os.path.join(DIR, os.path.dirname(ks), "password.txt")
+    except (OSError, ValueError):
+        pass
+    return env
+
+
+def run_node(script, *args, **kw):
+    """One repo script, its stdout, and nothing on failure."""
+    try:
+        done = subprocess.run(["node", os.path.join(DIR, script), *args], cwd=DIR,
+                              env=script_env(), capture_output=True, text=True,
+                              timeout=kw.get("timeout", 90))
+        return done.stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def esc(text):
+    return (str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+
+
+def box_label():
+    return os.environ.get("FLOP_LABEL") or "FLOP farm"
+
+
+def view(action):
+    """The same pages the bot shows, rendered here so any box can serve them over HTTP."""
+    snap = status_snapshot()
+    if action == "home":
+        return (f"<b>{esc(box_label())}</b>\n\n"
+                f"💰 Balance   : <b>{snap['balance'] or '?'}</b> FLOP\n"
+                f"🎟 Vouchers  : <b>{snap['vouchers'] if snap['vouchers'] is not None else '?'}</b>\n"
+                f"📊 Today     : {snap['spent']}/500 FLOP spent · {snap['grants']} grants (max 3/24h)\n"
+                f"🚰 Faucet    : {esc(snap['faucet_status'])} · {snap['faucet_queue']} waiting\n"
+                f"🕒 Last claim: {esc(snap['last_claim'])}")
+    if action == "bal":
+        rows = [ln for ln in run_node("status.mjs", "--config", "config.json").splitlines()
+                if ln.strip() and "block" not in ln]
+        rows = [re.sub(r"(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}):\d{2}Z?",
+                       lambda m: wib(f"{m.group(1)} {m.group(2)}"), ln) for ln in rows]
+        return f"<b>Balance &amp; vouchers</b>\n<pre>{esc(chr(10).join(rows) or 'no answer from the RPC')}</pre>"
+    if action == "vou":
+        total = run_node("vouchers.mjs", "--config", "config.json", "--total").strip().splitlines()
+        detail = run_node("vouchers.mjs", "--config", "config.json").splitlines()
+        mints = [ln for ln in detail if ln.strip().startswith("2026-")][:5]
+        return (f"<b>Vouchers</b>\ntotal <b>{esc(total[-1] if total else '?')}</b>\n\n"
+                f"latest mints:\n<pre>{esc(chr(10).join(mints) or '—')}</pre>")
+    if action == "faucet":
+        return "<b>Faucet</b>\n" + faucet_lines()
+    if action == "miners":
+        ready, stats, cool = [], {}, {}
+        try:
+            ready = read_json(os.path.join(DIR, "ready-miners.json"), {}).get("ready", [])
+        except Exception:
+            ready = []
+        stats = read_json(os.path.join(WORK, "miner-stats.json"), {})
+        cool = read_json(os.path.join(WORK, "miner-cooldown.json"), {})
+        by_model = {}
+        for r in ready:
+            by_model[r.get("model", "?")] = by_model.get(r.get("model", "?"), 0) + 1
+        top = sorted(stats.items(), key=lambda kv: -(kv[1] or {}).get("ok", 0))[:5]
+        models = "\n".join(f"{m}: {n}" for m, n in by_model.items()) or "—"
+        proven = "\n".join(f"{m[:10]}… settled {(s or {}).get('ok', 0)}x" for m, s in top) or "none yet"
+        return (f"<b>Miners</b>\nready <b>{len(ready)}</b> · cooling down <b>{len(cool)}</b>\n\n"
+                f"by model:\n<pre>{esc(models)}</pre>\n\nproven settlers:\n<pre>{esc(proven)}</pre>")
+    if action == "settled":
+        detail = run_node("vouchers.mjs", "--config", "config.json").splitlines()
+        mints = [ln for ln in detail if ln.strip().startswith("2026-")][:8]
+        return f"<b>Recent settlements</b>\n<pre>{esc(chr(10).join(mints) or 'none yet')}</pre>"
+    if action == "expired":
+        out = run_node("reclaim_extra.mjs", "--all", "--dry-run",
+                       "--keystore", script_env().get("FLOP_KEYSTORE", ""),
+                       "--rpc", "wss://testnet.flop.network", timeout=170)
+        rows = []
+        for ln in out.splitlines():
+            ln = ln.strip()
+            if ln.startswith("{"):
+                try:
+                    rows.append(json.loads(ln))
+                except ValueError:
+                    pass
+        if not rows:
+            return "<b>Channels</b>\nno open channel (or the RPC did not answer)"
+        lines = [f"{str(r.get('channel'))[:10]}… {r.get('state')} {r.get('escrowFlop', '?')} FLOP"
+                 for r in rows[:10]]
+        return f"<b>Open channels</b> ({len(rows)})\n<pre>{esc(chr(10).join(lines))}</pre>"
+    return view("home")
+
+
+def faucet_lines():
+    snap = status_snapshot()
+    try:
+        with urllib.request.urlopen(LIMITS, timeout=4) as resp:
+            data = json.load(resp)
+        f = data.get("faucet", {})
+        a = f.get("agent", {})
+        q = a.get("queue") or {}
+        pool = (a.get("pools") or {}).get("refill") or {}
+        pct = int(100 * pool.get("remainingFlop", 0) / pool["limitFlop"]) if pool.get("limitFlop") else "?"
+        return (f"status <b>{f.get('status')}</b> · funded {f.get('funded')}\n"
+                f"queue {q.get('waiting', '?')} waiting · accepting {q.get('accepting')}/{q.get('capacity')}\n"
+                f"refill {a.get('refillSpendMultiplier', '?')}x spend · cap {a.get('rolling24HourCapFlop', '?')} FLOP/24h"
+                f" · floor {a.get('minimumRefillSpendFlop', '?')}\n"
+                f"refill pool left {pool.get('remainingFlop', '?')} ({pct}%)")
+    except Exception:
+        return f"status {snap['faucet_status']} · queue {snap['faucet_queue']}"
+
 
 def load_token():
     try:
@@ -356,6 +492,15 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/wake-all":
             self._send(200, PAGE_ALL.encode(), "text/html; charset=utf-8")
+            return
+        if path == "/api/view":
+            query = self.path.split("?", 1)[1] if "?" in self.path else ""
+            action = "home"
+            for pair in query.split("&"):
+                key, _, value = pair.partition("=")
+                if key == "action":
+                    action = value or "home"
+            self._json(200, {"box": box_label(), "action": action, "text": view(action)})
             return
         if path == "/api/status":
             self._json(200, status_snapshot())
