@@ -37,8 +37,17 @@ TODAY=$(date -u +%Y-%m-%d)
 
 fresh() { "$FLOP_DIR/balcached.sh" --fresh "$KS" 2>/dev/null | tail -1; }
 
-# budget: reset on a new UTC day, otherwise carry today's spend and grant count forward
-read -r spent grants <<<"$(node -e '
+# grants come from the claim log, not from a hand-kept counter: the faucet is the authority and a
+# counter drifts every time a round is counted twice or a run is restarted
+LOG=$FLOP_STATE/logs/win2-claim.log
+grants=0
+if [ -f "$LOG" ]; then
+  grants=$(grep -c "^$TODAY .*finalized" "$LOG" 2>/dev/null || echo 0)
+fi
+case "$grants" in ''|*[!0-9]*) grants=0;; esac
+
+# budget: reset on a new UTC day, otherwise carry today's spend forward
+read -r spent _ <<<"$(node -e '
 const fs = require("fs")
 const f = process.argv[1], today = process.argv[2]
 let b = { date: today, spent: 0, grants: 0 }
@@ -87,6 +96,7 @@ if awk "BEGIN{exit !($bal >= $escrow + 2)}"; then
   if [ -n "$v0" ] && [ -n "$v1" ] && [ "$v1" != "$v0" ]; then
     spent=$(awk -v s="$spent" -v e="$escrow" 'BEGIN{printf "%.2f", s+e}')
     echo "  voucher $v0 -> $v1 - spend counted: $spent/$TARGET_SPEND"
+    "$FLOP_DIR/bot.sh" "✅ settle · escrow $escrow FLOP · voucher $v0 → $v1 · spend $spent/$TARGET_SPEND"
   fi
   # write the budget every round: a round can settle after the voucher read above (the mint
   # finalises late), and an unwritten budget means the day's target is never tracked
@@ -104,7 +114,9 @@ case "$after" in ''|*[!0-9.]*) after="?";; esac
 if [ -n "$before" ] && [ "$after" != "?" ] && awk "BEGIN{exit !($after > $before)}"; then
   grants=$((grants + 1))
   save_budget
+  delta=$(awk -v a="$after" -v b="$before" 'BEGIN{printf "%.2f", a-b}')
   echo "  grant $grants/$MAX_GRANTS today"
+  "$FLOP_DIR/bot.sh" "💰 grant $grants/$MAX_GRANTS · +$delta FLOP · saldo $after"
 fi
 echo "step: balance $before -> $after FLOP, spent $spent/$TARGET_SPEND, grants $grants/$MAX_GRANTS"
 exit 0

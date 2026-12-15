@@ -1,0 +1,52 @@
+// flop_farmOS — autonomous FLOP Testnet wallet automation
+// Author & maintainer: @frianowzki
+// notify.mjs — push one message to the owner's own Telegram bot.
+//
+// The token and the chat id are read from files, never from arguments or environment: a token on
+// a command line ends up in `ps` and in shell history. Nothing here prints the token, and if the
+// files are missing the script exits quietly so an unconfigured machine still runs the farm.
+//
+//   node notify.mjs "text"        plain text (HTML escaping applied)
+//   node notify.mjs --html "<b>bold</b>"   already-valid HTML
+import { readFileSync, existsSync } from 'node:fs'
+
+const TOKEN_FILE = process.env.FLOP_BOT_TOKEN_FILE || '$FLOP_STATE/tg/token'
+const CHAT_FILE = process.env.FLOP_BOT_CHAT_FILE || '$FLOP_STATE/tg/chat'
+
+const read = (p) => {
+  try { return existsSync(p) ? readFileSync(p, 'utf8').trim() : '' } catch { return '' }
+}
+const token = read(TOKEN_FILE)
+const chat = read(CHAT_FILE)
+if (!token || !chat) process.exit(0)      // not configured yet: stay silent, never break a run
+
+const args = process.argv.slice(2)
+const html = args[0] === '--html'
+const text = (html ? args.slice(1) : args).join(' ')
+if (!text.trim()) process.exit(0)
+
+const escape = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+const body = {
+  chat_id: chat,
+  text: html ? text : escape(text),
+  parse_mode: 'HTML',
+  disable_web_page_preview: true,
+}
+
+try {
+  const r = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(15000),
+  })
+  if (!r.ok) {
+    // the reason is useful, the token is not: log the status and the API's own description only
+    const j = await r.json().catch(() => ({}))
+    console.error(`notify: ${r.status} ${j.description || ''}`.trim())
+    process.exit(1)
+  }
+} catch (e) {
+  console.error(`notify: ${String(e.message).slice(0, 120)}`)
+  process.exit(1)
+}
