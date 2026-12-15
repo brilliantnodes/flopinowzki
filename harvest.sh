@@ -23,6 +23,7 @@ CYCLES=${1:-5}
 ESCROW=${2:-1}
 CLAIM_MIN=${3:-5}
 
+fresh() { "$FLOP_DIR/balcached.sh" --fresh "$KS" 2>/dev/null | tail -1; }
 balance() { node "$FLOP_DIR/bal.mjs" "$KS" 2>/dev/null | tail -1; }
 vouchers() { node "$FLOP_DIR/vouchers.mjs" --config "$CFG" --total 2>/dev/null | tail -1; }
 
@@ -30,12 +31,12 @@ vouchers() { node "$FLOP_DIR/vouchers.mjs" --config "$CFG" --total 2>/dev/null |
 # one qualifying claim. Run the claimer's own loop for the window instead of spawning a fresh
 # node every attempt: it keeps the nonce warm and follows the faucet's retry-after.
 claim_once() {
-  local before after out rc
+  local before after out
   before=$(balance)
   out=$(timeout $(( CLAIM_MIN * 60 )) node claim.mjs --config "$CFG" 2>&1 \
     | grep -E "finalized|granted|daily cap|low_balance|rate limited|1015" | tail -3)
   [ -n "$out" ] && printf '%s\n' "$out" | sed 's/^/  /'
-  after=$(balance)
+  after=$(fresh)
   # a grant raises the balance; anything else (a session's fee, another writer) is not a grant
   if [ -n "$before" ] && [ -n "$after" ] && awk "BEGIN{exit !($after > $before)}"; then
     echo "  claim: granted ($before -> $after FLOP)"
@@ -69,6 +70,6 @@ for c in $(seq 1 "$CYCLES"); do
   else
     echo "  no settlement — no qualifying spend, so the faucet would not pay either"
   fi
-  echo "  balance now $(balance) FLOP"
+  echo "  balance now $(fresh) FLOP"
 done
 echo "harvest done — balance $(balance) FLOP, voucher $(vouchers)"

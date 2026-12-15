@@ -387,6 +387,11 @@ cooldown          none — spend and the cap are what bind
 | `vouchers.mjs` | on-chain voucher stream: mints, total units, recent mints |
 | `scan.mjs` | full directory scan with two-gate probing |
 | `models.mjs` | per-model availability with parallel probing |
+| `balcached.sh` | balance with a 15 s cache and retries, for the shell scripts |
+| `deploy.sh` | copies release files beside the target and renames them in, so a running script is never truncated |
+| `harvest.sh` | small-escrow loop: spend the minimum, take the 10 FLOP floor, repeat |
+| `ladder.sh` | staged climb: cross the 5 FLOP threshold, then grow the spend until the cap |
+| `step.sh` | one rung per invocation, so a scheduler drives it and a failure costs one tick |
 | `cycle.sh` | spend half the balance, take the refill, repeat |
 | `push.sh` | settlement rounds, cheapest ready miner, 30 min cooldown on failure |
 | `dailyclaim.sh` | one burst a day takes the whole faucet allowance |

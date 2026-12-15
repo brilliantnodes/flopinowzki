@@ -21,12 +21,12 @@ const flag = (n, d) => { const i = args.indexOf('--' + n); return i >= 0 ? args[
 const AS_JSON = args.includes('--json')
 const cfg = loadConfig(flag('config', 'config.json'))
 const RPC = cfg.rpc || 'wss://testnet.flop.network'
-// two voucher instruments exist on this chain; a wallet may hold either (or both). Reading only
-// the first one printed 0 for wallets minted after the instrument changed.
+// The Agent voucher asset, confirmed on chain with assets.asset(). A second id used to sit here
+// and queried a non-existent asset: a real one is listed only after it has been checked, and
+// vouchers.mjs remains the authority because it reads the mint history from the indexer.
 const VOUCHER_IDS = cfg.voucherAsset
   ? [cfg.voucherAsset]
-  : ['0x9eeb574d95c5fec6786b691f65a4b78ca519c5241883113a15418f44f7f076ee',
-     '0xc0c7530b7c8f5b7a1d9d0d5d8e2e6a3f6f1b7c9a4d2e8f0a1b3c5d7e9f0a1b3c']
+  : ['0x9eeb574d95c5fec6786b691f65a4b78ca519c5241883113a15418f44f7f076ee']
 const GENESIS = cfg.genesis || '0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800'
 
 await cryptoWaitReady()

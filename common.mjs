@@ -238,16 +238,18 @@ export function run(cmd, cmdArgs, env, timeoutMs = 1800000, onLine) {
   return new Promise((done) => {
     const p = spawn(cmd, cmdArgs, { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] })
     let out = ''
-    let pending = ''            // a line can be split across chunks; reassemble before reporting
-    // stdout and stderr arrive interleaved; sharing one buffer meant a stderr chunk landing
-    // mid-line glued itself onto a JSON line and broke parsing
+    // a line can be split across chunks; reassemble before reporting. One buffer per stream,
+    // because stderr arriving mid-line would otherwise glue itself onto a stdout JSON line and
+    // break parsing.
+    const pending = { out: '', err: '' }
     const eat = (d, isErr) => {
       const s = String(d)
       if (out.length < MAX_BUFFER) out += s
       if (!onLine) { (isErr ? process.stderr : process.stdout).write(s); return }
-      pending += s
-      const parts = pending.split('\n')
-      pending = parts.pop()
+      const k = isErr ? 'err' : 'out'
+      pending[k] += s
+      const parts = pending[k].split('\n')
+      pending[k] = parts.pop()
       for (const line of parts) if (line.trim()) onLine(line)
     }
     // a spawn failure (ENOENT, EMFILE) emits 'error' and never 'exit': without this listener the
@@ -264,7 +266,7 @@ export function run(cmd, cmdArgs, env, timeoutMs = 1800000, onLine) {
     p.on('close', (code) => {
       clearTimeout(t)
       if (killTimer) clearTimeout(killTimer)
-      if (pending && onLine) onLine(pending)
+      if (onLine) for (const k of ['out', 'err']) if (pending[k].trim()) onLine(pending[k])
       done({ code, out })
     })
   })

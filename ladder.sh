@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# flop_farmOS — autonomous FLOP Testnet wallet automation
+# Author & maintainer: @frianowzki
 # ladder.sh — climb the refill in steps: small spends first, bigger spends once the balance allows.
 #
 # The faucet pays max(10, 2x spend since the last grant), capped at 1000 FLOP per account per
@@ -26,6 +28,7 @@ PER_STAGE=${2:-10}
 TARGET=${3:-1000}
 CLAIM_MIN=${FLOP_CLAIM_MINUTES:-6}
 
+fresh() { "$FLOP_DIR/balcached.sh" --fresh "$KS" 2>/dev/null | tail -1; }
 balance() { "$FLOP_DIR/balcached.sh" "$KS" 2>/dev/null | tail -1; }
 vouchers() { node "$FLOP_DIR/vouchers.mjs" --config "$CFG" --total 2>/dev/null | tail -1; }
 
@@ -34,9 +37,10 @@ claim() {
   local before after out
   before=$(balance)
   out=$(timeout $(( CLAIM_MIN * 60 )) node claim.mjs --config "$CFG" 2>&1 | tail -40)
-  after=$(balance)
+  after=$(fresh)
   case "$out" in
     *"daily cap"*) echo "  claim: DAILY CAP reached"; return 2;;
+    *1015*|*"rate limited"*) echo "  claim: edge rate limit"; return 2;;
     *low_balance*) echo "  claim: faucet drained"; return 3;;
   esac
   if [ -n "$before" ] && [ -n "$after" ] && [ "$before" != "$after" ]; then
@@ -52,6 +56,7 @@ echo "ladder start - balance ${stake_start} FLOP, ladder [$LADDER], ${PER_STAGE}
 
 for escrow in $LADDER; do
   bal=$(balance)
+  case "$bal" in ''|*[!0-9.]*) : ;; esac
   for _ in 1 2 3; do
     case "$bal" in ''|*[!0-9.]*) bal=$(balance); sleep 3;; *) break;; esac
   done
