@@ -30,11 +30,18 @@ const VOUCHER_IDS = cfg.voucherAsset
 const GENESIS = cfg.genesis || '0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800'
 
 await cryptoWaitReady()
-const kr = new Keyring({ type: 'ed25519', ss58Format: 42 })
+// the keystore JSON carries the address in plaintext; decrypting it just to read that field
+// forced a password file on anyone who only wanted a balance table
 for (const w of cfg.wallets) {
-  const pair = kr.addFromJson(JSON.parse(readFileSync(w.keystore, 'utf8')))
-  pair.decodePkcs8(password(w))
-  w.address = pair.address
+  const j = JSON.parse(readFileSync(w.keystore, 'utf8'))
+  if (!j.address) {
+    const kr = new Keyring({ type: 'ed25519', ss58Format: 42 })
+    const pair = kr.addFromJson(j)
+    pair.decodePkcs8(password(w))
+    w.address = pair.address
+  } else {
+    w.address = j.address
+  }
 }
 
 const api = await connect(RPC)

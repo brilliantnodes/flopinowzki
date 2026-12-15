@@ -42,7 +42,11 @@ export async function connect(rpc, ms = 30000) {
   const provider = new WsProvider(rpc)
   let timer
   const timeout = new Promise((_, rej) => {
-    timer = setTimeout(() => rej(new Error(`cannot reach ${rpc} after ${Math.round(ms / 1000)}s — check "rpc" in config.json`)), ms)
+    timer = setTimeout(() => {
+      // the provider keeps reconnecting in the background and holds the event loop open
+      try { provider.disconnect() } catch {}
+      rej(new Error(`cannot reach ${rpc} after ${Math.round(ms / 1000)}s — check "rpc" in config.json`))
+    }, ms)
   })
   try {
     return await Promise.race([ApiPromise.create({ provider, noInitWarn: true }), timeout])
@@ -214,7 +218,11 @@ export async function proxiedFetch(w, url, opts = {}) {
   if (w.proxy) {
     // await the import first: setting a "tried" flag before awaiting let a concurrent request
     // slip out without a proxy and expose the real IP
-    if (await ensureProxy()) merged.dispatcher = agentFor(w.proxy)
+    if (!(await ensureProxy())) {
+      // a wallet that asked for a proxy must never fall back to the real IP silently
+      throw new Error('proxy requested but undici is unavailable — refusing to send without it')
+    }
+    merged.dispatcher = agentFor(w.proxy)
   }
   return fetch(url, merged)
 }

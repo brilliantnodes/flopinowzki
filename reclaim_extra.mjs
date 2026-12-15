@@ -141,7 +141,7 @@ async function main() {
     const escrowFlop = Number(BigInt(j.escrow ?? 0) / 10n ** 12n) / 1e6
     // a deadline that has not passed cannot be timed out; checking this first keeps the output
     // honest (NOT_DUE instead of a fee verdict about a channel nobody may touch yet)
-    if (blocksLeft === null && !ANYWAY) {
+    if (state === 'open' && blocksLeft === null && !ANYWAY) {
       out({ ok: false, channel: id, state, call, escrowFlop: Number(BigInt(j.escrow ?? 0) / 10n ** 12n) / 1e6,
             code: 'NO_DEADLINE', message: 'deadline fields missing — refusing to send blind' })
       continue

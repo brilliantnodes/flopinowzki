@@ -17,7 +17,7 @@
 FLOP_DIR=${FLOP_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}
 FLOP_STATE=${FLOP_STATE:-$FLOP_DIR}
 set -uo pipefail
-cd $FLOP_DIR || exit 1
+cd "$FLOP_DIR" || exit 1
 
 QUIET=0; [ "${1:-}" = "--quiet" ] && QUIET=1
 KS=${FLOP_KEYSTORE:-wallets/my-wallet.json}
@@ -57,19 +57,17 @@ PY
   fi
 fi
 
-# 3. close channels whose deadline passed
-if [ -f "$FLOP_STATE/state/sdk-intent.json" ]; then
-  CID=$(python3 -c "import json;print((json.load(open('$FLOP_STATE/state/sdk-intent.json')) or {}).get('channelId',''))" 2>/dev/null)
-  if [ -n "$CID" ]; then
-    R=$(FLOP_KEY_PASSWORD="$(cat "${FLOP_PASSFILE:-wallets/password.txt}")" timeout 240 node reclaim_extra.mjs \
-        --channel "$CID" --keystore "$KS" --rpc wss://testnet.flop.network 2>&1 | tail -1)
-    case "$R" in
-      *'"ok":true'*) echo "reclaimed $CID"; CHANGED=1;;
-      *NOT_DUE*) : ;;   # deadline not reached yet, nothing to report
-      *) say "reclaim: $R";;
-    esac
-  fi
-fi
-
-[ "$CHANGED" = "0" ] && say "balance $BAL FLOP — nothing to do"
-exit 0
+# 3. close channels whose deadline passed. session.mjs writes one intent per account, so the old
+# single sdk-intent.json never existed and this step silently did nothing.
+shopt -s nullglob
+for intent in "$FLOP_STATE"/state/sdk-intent*.json; do
+  CID=$(python3 -c "import json,sys;print((json.load(open(sys.argv[1])) or {}).get('channelId',''))" "$intent" 2>/dev/null)
+  [ -n "$CID" ] || continue
+  R=$(FLOP_KEY_PASSWORD="$(cat "${FLOP_PASSFILE:-wallets/password.txt}" 2>/dev/null)" timeout 240 node reclaim_extra.mjs \
+      --channel "$CID" --keystore "$KS" --rpc "${FLOP_RPC:-wss://testnet.flop.network}" 2>&1 | tail -1)
+  case "$R" in
+    *'"ok":true'*) echo "reclaimed $CID"; CHANGED=1;;
+    *NOT_DUE*) : ;;   # deadline not reached yet, nothing to report
+    *) say "reclaim: $R";;
+  esac
+done

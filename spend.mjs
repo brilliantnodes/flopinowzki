@@ -12,6 +12,7 @@
 //   node spend.mjs --config config.json            (loop forever)
 //   node spend.mjs --config config.json --rounds 1 (one round, then exit)
 //   node spend.mjs --config config.json --wallet w1
+import { randomBytes } from 'node:crypto'
 import { readFileSync, existsSync } from 'node:fs'
 import { Keyring } from '@polkadot/keyring'
 import { cryptoWaitReady } from '@polkadot/util-crypto'
@@ -98,7 +99,7 @@ async function catalog(w, model) {
 
 async function ready(w, m) {
   try {
-    const challenge = Buffer.from(Array.from({ length: 32 }, () => Math.floor(Math.random() * 256))).toString('hex')
+    const challenge = randomBytes(32).toString('hex')
     const r = await proxiedFetch(w, `${m.endpoint}/session/info-proof`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ challenge }), timeoutMs: 8000,

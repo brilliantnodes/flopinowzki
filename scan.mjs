@@ -19,6 +19,7 @@
 // it advertises, AND /session/offer returns 200 (a free slot). Anything less is not usable.
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { randomBytes } from 'node:crypto'
 import { loadConfig, proxiedFetch, stamp } from './common.mjs'
 import { verifyInfoProof } from './proof.mjs'
 
@@ -86,7 +87,7 @@ console.error(`${stamp()} probing ${all.length} unique endpoint(s)${ONLY ? ' for
 async function probe(m) {
   const out = { ...m, ready: false, reason: '' }
   try {
-    const challenge = Buffer.from(Array.from({ length: 32 }, () => Math.floor(Math.random() * 256))).toString('hex')
+    const challenge = randomBytes(32).toString('hex')
     const r = await proxiedFetch(w, `${m.endpoint}/session/info-proof`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ challenge }), timeoutMs: 8000,

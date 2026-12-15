@@ -73,6 +73,7 @@ async function fetchVouchers(addr, tries = 8) {
   throw new Error(`indexer unavailable: ${last}`)
 }
 
+const TOTAL_ONLY = process.argv.includes('--total')
 const addr = await addressFrom(flag('address', ''), flag('config', 'config.json'))
 const d = await fetchVouchers(addr)
 
@@ -93,8 +94,11 @@ const recent = (d.recent || []).slice(0, 5).map((r) => ({
 }))
 
 if (AS_JSON) {
+  if (TOTAL_ONLY) { console.log(total.toFixed(2)); process.exit(0) }
   console.log(JSON.stringify({ address: addr, finalizedBlock: d.finalizedBlock, total, units, recent }, null, 2))
 } else {
+  // --total: one number, for a shell that wants to know whether a settlement landed
+  if (TOTAL_ONLY) { console.log(total.toFixed(2)); process.exit(0) }
   console.log(`address      ${addr}`)
   console.log(`block         ${d.finalizedBlock} (finalized)`)
   console.log(`vouchers      ${total.toFixed(2)}   from ${units.reduce((a, b) => a + b.mints, 0)} mints`)

@@ -132,9 +132,11 @@ async function claimOnce(w) {
     if (done === 'failed') return { r: 'error' }
     return { r: 'pending' }
   }
-  const gap = MIN_GAP_MS - (Date.now() - lastRequestAt)
-  if (gap > 0) await sleep(gap)
-  lastRequestAt = Date.now()
+  // reserve the slot before awaiting: two concurrent wallets used to read the same
+  // lastRequestAt, sleep together and hit the faucet in the same millisecond
+  const slot = Math.max(Date.now(), lastRequestAt + MIN_GAP_MS)
+  lastRequestAt = slot
+  if (slot > Date.now()) await sleep(slot - Date.now())
   const body = JSON.stringify({ address: w.address, nonce: st.nonce, signature: sign(w.address, st.nonce), async: true })
   let r
   try {
@@ -215,14 +217,6 @@ async function claimOnce(w) {
     }
     log(w, 'claim', `${r.status} ${why}${next ? ' — next ' + next : ''} — waiting ${Math.round(waitMs / 1000)}s`)
     return { r: 'pause', wait: waitMs }
-  }
-  // Cloudflare 1015 means "you are being rate limited": the block lasts longer the more often it
-  // is provoked, so back off in minutes and say so plainly
-  const cf1015 = /error-1015|rate limited/i.test(text)
-  if (cf1015) {
-    const wait = 600e3
-    log(w, 'claim', `${r.status} rate limited by the edge (Cloudflare 1015) — waiting ${wait / 1000}s`)
-    return { r: 'pause', wait }
   }
   // any other 403/429 is a refusal we do not recognise: retry soon, not in half an hour, and show
   // the body so the reason is visible instead of a generic "refused"

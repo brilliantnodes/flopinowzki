@@ -17,6 +17,7 @@
 // "Live" here means: the endpoint answers /session/info-proof with the testnet genesis, and
 // /session/offer returns 200. A model that only appears in a directory listing but has no
 // ready worker is reported with ready 0 and should not be chosen.
+import { randomBytes } from 'node:crypto'
 import { loadConfig, proxiedFetch, log, stamp } from './common.mjs'
 import { verifyInfoProof } from './proof.mjs'
 
@@ -58,7 +59,7 @@ for (const url of DIRS) {
 
 async function live(m, model) {
   try {
-    const challenge = Buffer.from(Array.from({ length: 32 }, () => Math.floor(Math.random() * 256))).toString('hex')
+    const challenge = randomBytes(32).toString('hex')
     const r = await proxiedFetch(w, `${m.endpoint}/session/info-proof`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ challenge }), timeoutMs: 7000,

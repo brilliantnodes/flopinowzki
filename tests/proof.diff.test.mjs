@@ -97,9 +97,9 @@ check('rejects a different model',
 
 
 // the genesis hash is part of the signed message, so a proof minted on a fork must not verify
-const foreign = { ...good, genesis_hash: 'aa' * 32 }
-check('rejects a proof from another genesis',
-  (await mine.verifyInfoProof(foreign, { challenge, miner: account.address, model: 'qwen/qwen3-14b' })).ok === false)
+const foreign = { ...good, genesis_hash: 'aa'.repeat(32) }
+const rf = await mine.verifyInfoProof(foreign, { challenge, miner: account.address, model: 'qwen/qwen3-14b' })
+check('rejects a proof from another genesis', rf.ok === false && rf.reason === 'wrong genesis', rf.reason)
 check('accepts the documented genesis',
   (await mine.verifyInfoProof(good, { challenge, miner: account.address, model: 'qwen/qwen3-14b' })).ok === true)
 

@@ -15,6 +15,7 @@ FLOP_DIR=${FLOP_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}
 FLOP_STATE=${FLOP_STATE:-$FLOP_DIR}
 set -uo pipefail
 cd "$FLOP_DIR" || exit 1
+CFG=${FLOP_CONFIG:-config.json}
 
 QUIET=0; CLAIM=0
 for a in "$@"; do
@@ -50,10 +51,7 @@ fi
 
 if [ "$CLAIM" = "1" ]; then
   cd "$FLOP_DIR" 2>/dev/null || { echo "claimer directory missing"; exit 1; }
-  timeout 600 node claim.mjs --config config.win2.json 2>&1 \
-    | grep -E "granted|finalized|202 pending|daily cap|rate limited|refused" | tail -10
-  # a funded window is short: once the main wallet has had its turn, take the two starters too
-  timeout 600 node claim.mjs --config config.claim2.json 2>&1 \
+  timeout 600 node claim.mjs --config "$CFG" 2>&1 \
     | grep -E "granted|finalized|202 pending|daily cap|rate limited|refused" | tail -10
 fi
 exit 0
