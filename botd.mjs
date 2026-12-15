@@ -53,12 +53,16 @@ const sh = (args, ms = 90000) => new Promise((resolve) => {
     (err, stdout) => resolve(err ? '' : String(stdout)))
 })
 
+// A URL row puts the wake page one tap away inside Telegram: opening it also wakes a paused
+// machine, which a chat message cannot do (the gateway is inside the machine).
+const WAKE_URL = process.env.FLOP_WAKE_URL || ''
 const KEYBOARD = {
   inline_keyboard: [
     [{ text: '💰 Balance', callback_data: 'a:bal' }, { text: '🎟 Vouchers', callback_data: 'a:vou' }],
     [{ text: '🚰 Faucet', callback_data: 'a:faucet' }, { text: '⛏ Miners', callback_data: 'a:miners' }],
     [{ text: '✅ Settled', callback_data: 'a:settled' }, { text: '⏳ Expired', callback_data: 'a:expired' }],
     [{ text: '📊 Full status', callback_data: 'a:status' }, { text: '🔁 Refresh', callback_data: 'a:home' }],
+    ...(WAKE_URL ? [[{ text: '⚡ Wake / status page', url: WAKE_URL }]] : []),
   ],
 }
 // A detail page is the same message, redrawn: one bar underneath with the way back to the dashboard

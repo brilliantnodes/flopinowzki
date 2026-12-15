@@ -30,12 +30,14 @@ const text = args.filter((a) => a !== '--html' && a !== '--buttons').join(' ')
 if (!text.trim()) process.exit(0)
 
 const escape = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+const WAKE_URL = process.env.FLOP_WAKE_URL || ''
 const KEYBOARD = {
   inline_keyboard: [
     [{ text: '💰 Balance', callback_data: 'a:bal' }, { text: '🎟 Vouchers', callback_data: 'a:vou' }],
     [{ text: '🚰 Faucet', callback_data: 'a:faucet' }, { text: '⛏ Miners', callback_data: 'a:miners' }],
     [{ text: '✅ Settled', callback_data: 'a:settled' }, { text: '⏳ Expired', callback_data: 'a:expired' }],
     [{ text: '📊 Full status', callback_data: 'a:status' }, { text: '🔁 Refresh', callback_data: 'a:home' }],
+    ...(WAKE_URL ? [[{ text: '⚡ Wake / status page', url: WAKE_URL }]] : []),
   ],
 }
 
