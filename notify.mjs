@@ -8,6 +8,7 @@
 //
 //   node notify.mjs "text"        plain text (HTML escaping applied)
 //   node notify.mjs --html "<b>bold</b>"   already-valid HTML
+//   node notify.mjs --html --buttons "..."  HTML plus the inline keyboard
 import { readFileSync, existsSync } from 'node:fs'
 
 const TOKEN_FILE = process.env.FLOP_BOT_TOKEN_FILE || '$FLOP_STATE/tg/token'
@@ -21,16 +22,29 @@ const chat = read(CHAT_FILE)
 if (!token || !chat) process.exit(0)      // not configured yet: stay silent, never break a run
 
 const args = process.argv.slice(2)
-const html = args[0] === '--html'
-const text = (html ? args.slice(1) : args).join(' ')
+const html = args.includes('--html')
+// --buttons puts the same inline keyboard the interactive card uses under a pushed message, so an
+// hourly card is as tappable as the one /menu sends
+const buttons = args.includes('--buttons')
+const text = args.filter((a) => a !== '--html' && a !== '--buttons').join(' ')
 if (!text.trim()) process.exit(0)
 
 const escape = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+const KEYBOARD = {
+  inline_keyboard: [
+    [{ text: '💰 Balance', callback_data: 'a:bal' }, { text: '🎟 Vouchers', callback_data: 'a:vou' }],
+    [{ text: '🚰 Faucet', callback_data: 'a:faucet' }, { text: '⛏ Miners', callback_data: 'a:miners' }],
+    [{ text: '✅ Settled', callback_data: 'a:settled' }, { text: '⏳ Expired', callback_data: 'a:expired' }],
+    [{ text: '📊 Full status', callback_data: 'a:status' }, { text: '🔁 Refresh', callback_data: 'a:home' }],
+  ],
+}
+
 const body = {
   chat_id: chat,
   text: html ? text : escape(text),
   parse_mode: 'HTML',
   disable_web_page_preview: true,
+  ...(buttons ? { reply_markup: KEYBOARD } : {}),
 }
 
 try {
