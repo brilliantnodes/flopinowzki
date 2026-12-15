@@ -237,7 +237,8 @@ def status_snapshot():
 
 def box_state():
     """Liveness and service state for one box: what the bot needs to say idle or live."""
-    state = {"label": box_label(), "uptime_s": None, "services": {}, "at": wib_clock()}
+    state = {"label": box_label(), "uptime_s": None, "services": {}, "at": wib_clock(),
+             "step_source": os.environ.get("FLOP_STEP_SOURCE", "")}
     try:
         with open("/proc/uptime", "r", encoding="utf-8") as fh:
             state["uptime_s"] = int(float(fh.read().split()[0]))

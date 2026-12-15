@@ -232,7 +232,9 @@ async function boxesView() {
       const ms = Date.now() - started
       const up = box2 && box2.uptime_s ? `${Math.floor(box2.uptime_s / 3600)}h${String(Math.floor((box2.uptime_s % 3600) / 60)).padStart(2, '0')}m` : '?'
       const watch = box2?.services?.['flop-watch'] || '?'
-      const step = box2?.services?.['flop-step.timer'] || '?'
+      // the main box runs its step from the agent's cron, not a systemd timer: say so
+      const timerState = box2?.services?.['flop-step.timer'] || '?'
+      const step = timerState === 'active' ? 'timer' : (box2?.step_source || timerState)
       const dot = ms < 3000 ? '🟢' : '🟡'
       const when = ms < 3000 ? 'live' : `woke in ${(ms / 1000).toFixed(1)}s`
       return `${dot} <b>${esc(name)}</b> · ${when}\n   up ${esc(up)} · watch ${esc(watch)} · step ${esc(step)}\n   data ${esc(st?.age_s ?? '?')}s old · ${esc(st?.balance ?? '?')} FLOP`
