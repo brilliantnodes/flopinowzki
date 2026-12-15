@@ -670,7 +670,7 @@ saldo sisa            : ~200 FLOP
 | 28 | `shard`/`shards` ada di dokumen tapi tidak di script | fitur hanya ada di VM | diimplementasikan + fallback pool penuh |
 | 29 | Lock bisa dimenangkan dua proses, dan tidak pulih setelah crash | tulis lock tanpa `wx`, `dropLock` menulis kosong | create exclusive + hapus lock basi |
 | 30 | Worker mati di-restart tiap 60 s tanpa batas | backoff tetap | backoff 60→300 s, SIGKILL setelah 3 s |
-| 31 | `session.mjs` menulis state ke `$FLOP_STATE/state` | path absolut mesin pengembang; di PC lain `mkdirSync` gagal → sesi batal | state di samping script, bisa dioverride `FLOP_STATE` |
+| 31 | `session.mjs` menulis state ke path absolut mesin pengembang | path absolut mesin pengembang; di PC lain `mkdirSync` gagal → sesi batal | state di samping script, bisa dioverride `FLOP_STATE` |
 | 32 | `scan.mjs` / `models.mjs` gagal total tanpa wallet di config | `wallets[0]` undefined → setiap probe error | stub proxy-less; scan jalan sebelum wallet ada |
 | 33 | `finalize` tidak pernah dipanggil walau didokumentasikan | peta call hanya `pendingAck`→`expireForceOpen`, sisanya `timeout` | `forcePending`→`finalize`, `pendingAck`→`expireForceOpen` |
 | 34 | Tiap sesi selesai, `spend.mjs` mati `ReferenceError: st` | `st` dideklarasi di `spendOne`, dipakai di `tryModel` | state dibaca di fungsi yang memakainya |

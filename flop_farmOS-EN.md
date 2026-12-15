@@ -671,7 +671,7 @@ balance left          : ~200 FLOP
 | 28 | `shard`/`shards` documented but missing from the script | the feature only existed on the VM | implemented + full-pool fallback |
 | 29 | Two processes could both take the lock, and it never recovered after a crash | lock written without `wx`, `dropLock` wrote an empty file | exclusive create + stale-lock cleanup |
 | 30 | A dying worker restarted every 60 s with no ceiling | fixed backoff | backoff 60→300 s, SIGKILL after 3 s |
-| 31 | `session.mjs` wrote state to `$FLOP_STATE/state` | an absolute developer path; on any other machine `mkdirSync` fails and the session aborts | state lives beside the script, overridable with `FLOP_STATE` |
+| 31 | `session.mjs` wrote state to an absolute developer path | an absolute developer path; on any other machine `mkdirSync` fails and the session aborts | state lives beside the script, overridable with `FLOP_STATE` |
 | 32 | `scan.mjs` / `models.mjs` failed entirely with no wallet in config | `wallets[0]` undefined → every probe threw | proxy-less stub; scanning works before a wallet exists |
 | 33 | `finalize` was never called although it is documented | call map only `pendingAck`→`expireForceOpen`, everything else `timeout` | `forcePending`→`finalize`, `pendingAck`→`expireForceOpen` |
 | 34 | `spend.mjs` died with `ReferenceError: st` after every session | `st` was declared in `spendOne` and used in `tryModel` | state is read inside the function that writes it |
