@@ -30,7 +30,10 @@ case "$bal" in ''|*[!0-9.]*) echo "step: balance unavailable (RPC) - skipping th
 if [ "${1:-}" != "" ]; then
   escrow=$1
 else
-  escrow=$(awk -v b="$bal" 'BEGIN{e=int(b/10); if(e<1)e=1; if(e>64)e=64; print e}')
+  # the rung is a slice of the balance: /10 keeps rounds small, /2 spends half per grant,
+  # which is what the 3-grants-per-IP-per-day limit actually rewards
+  div=${FLOP_ESCROW_DIV:-10}
+  escrow=$(awk -v b="$bal" -v d="$div" 'BEGIN{e=int(b/d); if(e<1)e=1; if(e>64)e=64; print e}')
 fi
 
 say() { echo "$@"; }
