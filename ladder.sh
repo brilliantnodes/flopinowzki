@@ -61,7 +61,7 @@ for escrow in $LADDER; do
   fi
 
   echo "=== stage escrow ${escrow} - balance ${bal} FLOP ==="
-  for s in $(seq 1 "$PER_STAGE"); do
+  for _ in $(seq 1 "$PER_STAGE"); do
     bal=$(balance)
     case "$bal" in ''|*[!0-9.]*) echo "  cannot read balance, leaving the stage"; break;; esac
     if ! awk "BEGIN{exit !($bal >= $escrow + 2)}"; then
