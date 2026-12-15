@@ -23,7 +23,14 @@ FLOP_STATE=${FLOP_STATE:-$FLOP_DIR}
 export FLOP_STATE
 export FLOP_DIR
 CFG=${FLOP_CONFIG:-config.json}
-KS=${FLOP_KEYSTORE:-wallets/my-wallet.json}
+KS=${FLOP_KEYSTORE:-}
+# the keystore follows the config, so a run that only names FLOP_CONFIG still works
+if [ -z "$KS" ]; then
+  KS=$(python3 -c '
+import json, sys
+try: print(json.load(open(sys.argv[1]))["wallets"][0]["keystore"])
+except Exception: print("wallets/my-wallet.json")' "$CFG" 2>/dev/null || echo 'wallets/my-wallet.json')
+fi
 set -uo pipefail
 cd "$FLOP_DIR" || exit 1
 
