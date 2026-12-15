@@ -34,6 +34,12 @@ const CLIENT_HEADERS = {
 const GENESIS = cfg.genesis || '0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800'
 // no local cooldown by default: the faucet itself rejects with agent_spend_missing or
 // agent_daily_cap, and those are the only real limits (refill = 2x spend, cap 1000 FLOP/24h).
+// a burst of parallel claims from one IP is what triggered Cloudflare 1015; sequential by default
+const CLAIM_CONC = Math.max(1, Number(cfg.claimConcurrency || 1))
+// and a floor between requests, because 503s count against the edge budget too
+const MIN_GAP_MS = Math.max(5, Number(cfg.claimGapSeconds || 20)) * 1000
+let lastRequestAt = 0
+
 const MIN_HOURS = Number.isFinite(Number(cfg.claimMinHours)) ? Math.max(0, Number(cfg.claimMinHours)) : 0
 if (cfg.claimMinHours !== undefined && !Number.isFinite(Number(cfg.claimMinHours))) {
   console.error(`warning: claimMinHours="${cfg.claimMinHours}" is not a number — using 0 (the faucet enforces the real limits)`)
@@ -122,6 +128,9 @@ async function claimOnce(w) {
     const done = await pollReceipt(w, st)
     if (done === 'granted' || done === 'failed') return done === 'granted' ? 'granted' : 'error'
   }
+  const gap = MIN_GAP_MS - (Date.now() - lastRequestAt)
+  if (gap > 0) await sleep(gap)
+  lastRequestAt = Date.now()
   const body = JSON.stringify({ address: w.address, nonce: st.nonce, signature: sign(w.address, st.nonce), async: true })
   let r
   try {
@@ -224,7 +233,7 @@ const state = new Map(usable.map((w) => [w.name, { streak: 0, until: 0 }]))
 do {
   let next = 20
   // wallets are independent: one long receipt poll must not hold the others hostage
-  await Promise.all(usable.map(async (w) => {
+  const runWallet = async (w) => {
     const st = state.get(w.name)
     if (Date.now() < st.until) { next = Math.min(next, Math.max(1, (st.until - Date.now()) / 1000)); return }
     let out
@@ -247,7 +256,15 @@ do {
       st.streak = 0
       st.until = Date.now() + 20e3
     }
-  }))
+  }
+  if (CLAIM_CONC > 1) {
+    const queue = [...usable]
+    await Promise.all(Array.from({ length: Math.min(CLAIM_CONC, queue.length) }, async () => {
+      while (queue.length) await runWallet(queue.shift())
+    }))
+  } else {
+    for (const w of usable) await runWallet(w)
+  }
   if (ONCE) break
   await sleep(Math.max(1, next) * 1000)
 } while (true)
