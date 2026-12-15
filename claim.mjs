@@ -159,11 +159,20 @@ async function claimOnce(w) {
     log(w, 'claim', '409 nonce_reused — rotated to a fresh nonce')
     return 'retry'
   }
-  // refusals that need a settle or a new day, not a faster retry
-  if (r.status === 403) {
-    const why = j.reason || j.error || 'refused'
-    log(w, 'claim', `403 ${why}${j.details && j.details.nextEligibleAt ? ' next ' + j.details.nextEligibleAt : ''} — pausing 30 min`)
-    return 'pause'
+  // refusals that need a settle or a new day, not a faster retry. The faucet reports the rolling
+  // cap as 403 or as 429 depending on the edge in front of it; both mean "come back later", and
+  // treating the 429 as a generic error hammered it every 20 seconds.
+  const capText = `${j.reason || ''} ${j.error || ''} ${text}`.toLowerCase()
+  const capped = /agent_daily_cap|grant limit|per rolling 24 hours/.test(capText)
+  const needsSpend = /agent_spend_missing/.test(capText)
+  if (r.status === 403 || r.status === 429 || capped || needsSpend) {
+    if (capped || needsSpend || r.status === 403) {
+      const next = (j.details && j.details.nextEligibleAt) || j.nextEligibleAt
+        || (String(j.error || '').match(/[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z/) || [])[0] || ''
+      const why = capped ? 'daily cap' : needsSpend ? 'spend required' : (j.reason || j.error || 'refused')
+      log(w, 'claim', `${r.status} ${why}${next ? ' — next ' + next : ''} — pausing 30 min`)
+      return 'pause'
+    }
   }
   log(w, 'claim', `${r.status} ${text.slice(0, 160)}`)
   return 'error'
