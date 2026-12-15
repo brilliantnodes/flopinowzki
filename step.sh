@@ -82,9 +82,12 @@ fs.renameSync(f + ".tmp", f)
 bal=$(fresh)
 case "$bal" in ''|*[!0-9.]*) echo "step: balance unavailable (RPC) - skipping this tick"; exit 0;; esac
 
+CAN_CLAIM=1
 if [ "$grants" -ge "$MAX_GRANTS" ]; then
-  echo "step: $grants/$MAX_GRANTS grants used today - waiting for the next UTC day"
-  exit 0
+  # the faucet allowance is spent, but a session is not a grant: it still earns vouchers and builds
+  # the spend the next grant pays out on, so keep working and skip only the claim
+  echo "step: $grants/$MAX_GRANTS grants used in this window - sessions only, no claim"
+  CAN_CLAIM=0
 fi
 remaining=$(awk -v t="$TARGET_SPEND" -v s="$spent" 'BEGIN{r=t-s; if(r<0)r=0; printf "%.0f", r}')
 if [ "$remaining" -le 0 ]; then
@@ -123,17 +126,22 @@ else
   echo "  skipping the session: no room left under today's spend target"
 fi
 
-before=$(fresh)
-case "$before" in ''|*[!0-9.]*) before=$bal;; esac
-timeout $(( CLAIM_MIN * 60 )) node claim.mjs --config "$CFG" 2>&1 \
-  | grep -E "finalized|granted|daily cap|low_balance|rate limited|1015" | tail -2 | sed 's/^/  /'
-after=$(fresh)
-case "$after" in ''|*[!0-9.]*) after="?";; esac
-# any rise in the balance during the claim window is a grant: the day's allowance is being used
-if [ -n "$before" ] && [ "$after" != "?" ] && awk "BEGIN{exit !($after > $before)}"; then
-  grants=$((grants + 1))
-  save_budget
-  echo "  grant $grants/$MAX_GRANTS today"
+if [ "$CAN_CLAIM" = "1" ]; then
+  before=$(fresh)
+  case "$before" in ''|*[!0-9.]*) before=$bal;; esac
+  timeout $(( CLAIM_MIN * 60 )) node claim.mjs --config "$CFG" 2>&1 \
+    | grep -E "finalized|granted|daily cap|low_balance|rate limited|1015" | tail -2 | sed 's/^/  /'
+  after=$(fresh)
+  case "$after" in ''|*[!0-9.]*) after="?";; esac
+  # any rise in the balance during the claim window is a grant
+  if [ -n "$before" ] && [ "$after" != "?" ] && awk "BEGIN{exit !($after > $before)}"; then
+    grants=$((grants + 1))
+    save_budget
+    echo "  grant $grants/$MAX_GRANTS today"
+  fi
+else
+  before=$bal
+  after=$bal
 fi
 echo "step: balance $before -> $after FLOP, spent $spent/$TARGET_SPEND, grants $grants/$MAX_GRANTS"
 exit 0
