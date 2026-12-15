@@ -162,7 +162,8 @@ async function claimOnce(w) {
   // refusals that need a settle or a new day, not a faster retry. The faucet reports the rolling
   // cap as 403 or as 429 depending on the edge in front of it; both mean "come back later".
   const capText = `${j.reason || ''} ${j.error || ''} ${text}`.toLowerCase()
-  const capped = /agent_daily_cap|grant limit|per rolling 24 hours/.test(capText)
+  // ip_daily_budget is the per-IP sibling of the per-account cap: retrying cannot clear it
+  const capped = /agent_daily_cap|grant limit|per rolling 24 hours|ip_daily_budget/.test(capText)
   const needsSpend = /agent_spend_missing/.test(capText)
   if (capped || needsSpend) {
     const next = (j.details && j.details.nextEligibleAt) || j.nextEligibleAt
