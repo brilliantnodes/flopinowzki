@@ -150,7 +150,7 @@ async function load(){
   try{
     const j = await (await fetch('/api/wake-all',{cache:'no-store'})).json();
     const okc = j.boxes.filter(b=>b.ok).length;
-    sum.textContent = okc + '/' + j.boxes.length + ' awake · ' + j.at + ' UTC';
+    sum.textContent = okc + '/' + j.boxes.length + ' awake · ' + j.at;
     list.innerHTML = j.boxes.map(b=>`
       <div class="box"><div><div class="nm"><span class="dot ${b.ok?'ok':'bad'}"></span>${b.name}</div>
       <div class="st">${b.ok? 'up in '+b.ms+' ms' : (b.detail||'no answer')}</div></div>

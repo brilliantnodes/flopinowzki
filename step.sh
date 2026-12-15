@@ -123,7 +123,7 @@ fi
 
 if awk "BEGIN{exit !($bal >= $escrow + 2)}"; then
   v0=$(node "$FLOP_DIR/vouchers.mjs" --config "$CFG" --total 2>/dev/null | tail -1)
-  "$FLOP_DIR/push.sh" 1 "$escrow" 2>&1 | grep -vE "^refreshing" | sed 's/^/  /'
+  "$FLOP_DIR/push.sh" 1 "$escrow" 2>&1 | grep -vE "^refreshing" | sed 's/^/  /' || true
   v1=$(node "$FLOP_DIR/vouchers.mjs" --config "$CFG" --total 2>/dev/null | tail -1)
   if [ -n "$v0" ] && [ -n "$v1" ] && awk "BEGIN{exit !($v1 > $v0)}"; then
     spent=$(awk -v s="$spent" -v e="$escrow" 'BEGIN{printf "%.2f", s+e}')
@@ -145,7 +145,7 @@ if [ "$CAN_CLAIM" = "1" ]; then
   before=$(fresh)
   case "$before" in ''|*[!0-9.]*) before=$bal;; esac
   timeout $(( CLAIM_MIN * 60 )) node claim.mjs --config "$CFG" 2>&1 \
-    | grep -E "finalized|granted|daily cap|low_balance|rate limited|1015" | tail -2 | sed 's/^/  /'
+    | grep -E "finalized|granted|daily cap|low_balance|rate limited|1015" | tail -2 | sed 's/^/  /' || true
   after=$(fresh)
   case "$after" in ''|*[!0-9.]*) after="?";; esac
   # any rise in the balance during the claim window is a grant

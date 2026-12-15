@@ -15,6 +15,8 @@
 # after a manual seed. It writes only state/stage.json, so it needs no root.
 set -uo pipefail
 DIR=${FLOP_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}
+# everything below reads config.json and the balance cache relative to the repository
+cd "$DIR" || exit 1
 STATE=${FLOP_STATE:-$DIR}
 CFG=${FLOP_CONFIG:-config.json}
 KS=${FLOP_KEYSTORE:-}
