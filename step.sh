@@ -39,6 +39,21 @@ TARGET_SPEND=${FLOP_DAILY_SPEND_TARGET:-500}
 MAX_GRANTS=${FLOP_GRANTS_PER_DAY:-3}
 MIN_ESCROW=${FLOP_MIN_ESCROW:-5}
 MAX_ESCROW=${FLOP_MAX_ESCROW:-80}
+# a ladder stage, when one has been written: the daily script drops it here so raising the escrow is
+# an ordinary file write instead of a systemd edit
+STAGE_FILE=$FLOP_STATE/stage.json
+if [ -f "$STAGE_FILE" ]; then
+  read -r s_min s_max s_target <<<"$(node -e '
+const fs = require("fs")
+try {
+  const s = JSON.parse(fs.readFileSync(process.argv[1], "utf8"))
+  console.log(`${s.min || ""} ${s.max || ""} ${s.target || ""}`)
+} catch { console.log("") }
+' "$STAGE_FILE" 2>/dev/null)"
+  case "$s_min" in ''|*[!0-9]*) : ;; *) MIN_ESCROW=$s_min;; esac
+  case "$s_max" in ''|*[!0-9]*) : ;; *) MAX_ESCROW=$s_max;; esac
+  case "$s_target" in ''|*[!0-9]*) : ;; *) TARGET_SPEND=$s_target;; esac
+fi
 BUDGET=$FLOP_STATE/daily-budget.json
 TODAY=$(date -u +%Y-%m-%d)
 

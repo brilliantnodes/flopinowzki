@@ -11,13 +11,14 @@
 #   ./ladder-auto.sh            apply the stage that fits the balance
 #   ./ladder-auto.sh --print    show what it would choose
 #
-# Runs from flop-ladder.timer at 00:05 UTC (07:05 WIB), and by hand after a manual seed.
+# Runs once a day at 00:05 UTC (07:05 WIB) from the ladder job on the main box, and by hand
+# after a manual seed. It writes only state/stage.json, so it needs no root.
 set -uo pipefail
 DIR=${FLOP_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}
 STATE=${FLOP_STATE:-$DIR}
 CFG=${FLOP_CONFIG:-config.json}
 KS=${FLOP_KEYSTORE:-}
-DROPIN=/etc/systemd/system/flop-step.service.d/tiny.conf
+
 set -a; [ -f "$STATE/env" ] && . "$STATE/env"; set +a
 
 if [ -z "$KS" ]; then
@@ -45,15 +46,13 @@ if [ "${1:-}" = "--print" ]; then
   exit 0
 fi
 
-if [ ! -w "$(dirname "$DROPIN")" ]; then
-  echo "ladder-auto: cannot write $DROPIN (run with sudo)"; exit 1
-fi
-mkdir -p "$(dirname "$DROPIN")"
-cat > "$DROPIN" <<EOF
-[Service]
-Environment=FLOP_MIN_ESCROW=$min_e
-Environment=FLOP_MAX_ESCROW=$max_e
-Environment=FLOP_DAILY_SPEND_TARGET=$target
-EOF
-systemctl daemon-reload
-echo "ladder-auto: applied"
+# the stage lives next to the state, not in a unit: no root, no daemon-reload, and step.sh reads it
+node -e '
+const fs = require("fs")
+const [f, min, max, target, balance] = process.argv.slice(1)
+const stage = { min: Number(min), max: Number(max), target: Number(target),
+                balance: Number(balance), at: new Date().toISOString() }
+fs.writeFileSync(f + ".tmp", JSON.stringify(stage, null, 1))
+fs.renameSync(f + ".tmp", f)
+' "$STATE/stage.json" "$min_e" "$max_e" "$target" "$bal"
+echo "ladder-auto: applied -> $STATE/stage.json"
