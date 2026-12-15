@@ -126,10 +126,19 @@ async function claimOnce(w) {
   }
   let text = ''
   let j = {}
+  const ctype = String(r.headers.get('content-type') || '').toLowerCase()
   try {
     text = await r.text()
-    j = JSON.parse(text)
+    if (ctype.includes('json') || /^\s*[[{]/.test(text)) j = JSON.parse(text)
   } catch { /* a body that times out mid-read is not a claim result */ }
+
+  // a WAF in front of the faucet answers with an HTML page, not JSON: that is a block, not a
+  // refusal to parse, and hammering it makes the block longer
+  if (!ctype.includes('json') && /<html|<!doctype|cloudflare/i.test(text.slice(0, 200))) {
+    const wait = 300e3
+    log(w, 'claim', `${r.status} blocked by an edge/WAF (HTML response) — waiting ${wait / 1000}s`)
+    return { r: 'pause', wait }
+  }
   if (r.status === 200 || r.status === 202) {
     if (r.status === 200 && !j.receipt && !j.receiptId) {
       st.lastClaim = Date.now(); st.nonce = null; st.receipt = null
@@ -182,7 +191,8 @@ async function claimOnce(w) {
   // any other 403/429 is a refusal we do not recognise: retry soon, not in half an hour, and show
   // the body so the reason is visible instead of a generic "refused"
   if (r.status === 403 || r.status === 429) {
-    const body = (j.reason || j.error || text || '').toString().replace(/\s+/g, ' ').slice(0, 120)
+    const body = (j.reason || j.error || text || '').toString()
+      .replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120)
     log(w, 'claim', `${r.status} refused (${body}) — retrying in 60s`)
     return { r: 'pause', wait: 60e3 }
   }

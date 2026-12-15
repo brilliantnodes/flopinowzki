@@ -155,6 +155,10 @@ const faucet = createServer(async (req, res) => {
     if (mode === 'cap429') return json(429, { success: false, error: 'Agent grant limit is 1000 FLOP per account per rolling 24 hours' })
     if (mode === 'capSoon') return json(429, { success: false, reason: 'agent_daily_cap', error: `Agent grant limit is 1000 FLOP per account per rolling 24 hours; this account can claim again at ${faucetSoon}` })
     if (mode === 'spend403') return json(403, { reason: 'agent_spend_missing' })
+    if (mode === 'html429') {
+      return res.writeHead(429, { 'content-type': 'text/html' })
+        .end('<!DOCTYPE html><html><head><title>Attention Required! | Cloudflare</title></head><body>blocked</body></html>')
+    }
     if (mode === 'refuse429') return json(429, { success: false, reason: 'edge_refused', error: 'this edge refuses the request' })
     if (mode === 'ok') return json(202, { status: 'pending', receipt: 'r1' })
     return json(500, {})
