@@ -96,7 +96,7 @@ if awk "BEGIN{exit !($bal >= $escrow + 2)}"; then
   if [ -n "$v0" ] && [ -n "$v1" ] && [ "$v1" != "$v0" ]; then
     spent=$(awk -v s="$spent" -v e="$escrow" 'BEGIN{printf "%.2f", s+e}')
     echo "  voucher $v0 -> $v1 - spend counted: $spent/$TARGET_SPEND"
-    "$FLOP_DIR/bot.sh" "✅ settle · escrow $escrow FLOP · voucher $v0 → $v1 · spend $spent/$TARGET_SPEND"
+    "$FLOP_DIR/bot.sh" "✅ settled · escrow $escrow FLOP · vouchers $v0 → $v1 · spend $spent/$TARGET_SPEND FLOP"
   fi
   # write the budget every round: a round can settle after the voucher read above (the mint
   # finalises late), and an unwritten budget means the day's target is never tracked
@@ -116,7 +116,7 @@ if [ -n "$before" ] && [ "$after" != "?" ] && awk "BEGIN{exit !($after > $before
   save_budget
   delta=$(awk -v a="$after" -v b="$before" 'BEGIN{printf "%.2f", a-b}')
   echo "  grant $grants/$MAX_GRANTS today"
-  "$FLOP_DIR/bot.sh" "💰 grant $grants/$MAX_GRANTS · +$delta FLOP · saldo $after"
+  "$FLOP_DIR/bot.sh" "💰 faucet grant $grants/$MAX_GRANTS · +$delta FLOP · balance $after"
 fi
 echo "step: balance $before -> $after FLOP, spent $spent/$TARGET_SPEND, grants $grants/$MAX_GRANTS"
 exit 0

@@ -1,0 +1,196 @@
+// flop_farmOS — autonomous FLOP Testnet wallet automation
+// Author & maintainer: @frianowzki
+// botd.mjs — the interactive side of the farm bot: one card with buttons, long-polled updates.
+//
+// The token is read from a file (never an argument, which would show up in ps) and only the
+// configured chat is answered, so a leaked token still does not let a stranger read the farm.
+// Every button re-reads the chain. Times are rendered in WIB (UTC+7): the operator reads this from
+// Jakarta, and a UTC timestamp is one more conversion to do at a glance.
+import { readFileSync, writeFileSync } from 'node:fs'
+import { execFile } from 'node:child_process'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+const STATE = process.env.FLOP_STATE || '$FLOP_STATE'
+const DIR = process.env.FLOP_DIR || HERE
+const CFG = process.env.FLOP_CONFIG || 'config.win2.json'
+const KS = process.env.FLOP_KEYSTORE || '$FLOP_STATE/wallet.json'
+const RPC = process.env.FLOP_RPC_WS || 'wss://testnet.flop.network'
+const OFFSET_FILE = join(STATE, 'tg', 'offset')
+const WIB_MS = 7 * 3600 * 1000
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+const token = readFileSync(join(STATE, 'tg', 'token'), 'utf8').trim()
+const owner = readFileSync(join(STATE, 'tg', 'chat'), 'utf8').trim()
+
+// "2026-12-15 19:02:41" (UTC) -> "15 Dec 02:02 WIB"
+export function toWib(raw) {
+  const m = String(raw).match(/(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/)
+  if (!m) return String(raw)
+  const [, y, mo, d, h, mi] = m
+  const t = Date.UTC(+y, +mo - 1, +d, +h, +mi) + WIB_MS
+  const dt = new Date(t)
+  const p = (n) => String(n).padStart(2, '0')
+  return `${dt.getUTCDate()} ${MONTHS[dt.getUTCMonth()]} ${p(dt.getUTCHours())}:${p(dt.getUTCMinutes())} WIB`
+}
+
+const api = (method, body) => fetch(`https://api.telegram.org/bot${token}/${method}`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify(body),
+  signal: AbortSignal.timeout(60000),
+}).then((r) => r.json()).catch((e) => ({ ok: false, description: String(e.message) }))
+
+const node = (args, ms = 60000) => new Promise((resolve) => {
+  execFile('node', args, { cwd: DIR, timeout: ms, maxBuffer: 4 * 1024 * 1024, env: process.env },
+    (err, stdout) => resolve(err ? '' : String(stdout)))
+})
+
+const KEYBOARD = {
+  inline_keyboard: [
+    [{ text: '💰 Balance', callback_data: 'a:bal' }, { text: '🎟 Vouchers', callback_data: 'a:vou' }],
+    [{ text: '🚰 Faucet', callback_data: 'a:faucet' }, { text: '⛏ Miners', callback_data: 'a:miners' }],
+    [{ text: '✅ Settled', callback_data: 'a:settled' }, { text: '⏳ Expired', callback_data: 'a:expired' }],
+    [{ text: '📊 Full status', callback_data: 'a:status' }, { text: '🔁 Refresh', callback_data: 'a:home' }],
+  ],
+}
+
+const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+const wibAll = (lines) => lines.map((l) => l.replace(/(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}):\d{2}Z?/, (_, d, t) => toWib(`${d} ${t}`)))
+
+async function faucetInfo() {
+  try {
+    const d = await (await fetch('https://faucet.flop.network/limits', { signal: AbortSignal.timeout(12000) })).json()
+    const f = d.faucet || {}
+    const q = (f.agent || {}).queue || {}
+    const pc = f.perClient || {}
+    return [
+      `status <b>${f.status}</b> · funded ${f.funded}`,
+      `queue ${q.waiting ?? '?'} waiting · accepting ${q.accepting}`,
+      `refill ${(f.agent || {}).refillFlop ?? '?'} FLOP · 2x spend · cap ${f.rolling24HourCapFlop ?? '?'}/24h`,
+      `per-IP grants ${pc.ipGrantsPerDay ?? '?'}/day · range ${pc.ipRangeGrantsPerDay ?? '?'}/day`,
+    ].join('\n')
+  } catch { return 'faucet: unreadable right now' }
+}
+
+async function view(action) {
+  switch (action) {
+    case 'bal': {
+      const s = await node([join(DIR, 'status.mjs'), '--config', CFG])
+      const rows = s.split('\n').filter((l) => l.trim() && !l.includes('block'))
+      return `<b>Balance &amp; vouchers</b>\n<pre>${esc(rows.join('\n'))}</pre>`
+    }
+    case 'vou': {
+      const total = (await node([join(DIR, 'vouchers.mjs'), '--config', CFG, '--total'])).trim()
+      const detail = await node([join(DIR, 'vouchers.mjs'), '--config', CFG])
+      const mints = wibAll(detail.split('\n').filter((l) => l.trim().startsWith('2026-')).slice(0, 5))
+      return `<b>Vouchers</b>\ntotal <b>${esc(total || '?')}</b>\n\nlatest mints:\n<pre>${esc(mints.join('\n') || '—')}</pre>`
+    }
+    case 'faucet':
+      return `<b>Faucet</b>\n${await faucetInfo()}`
+    case 'miners': {
+      let ready = []
+      try { ready = JSON.parse(readFileSync(join(DIR, 'ready-miners.json'), 'utf8')).ready || [] } catch {}
+      let stats = {}
+      try { stats = JSON.parse(readFileSync(join(STATE, 'miner-stats.json'), 'utf8')) } catch {}
+      let cool = {}
+      try { cool = JSON.parse(readFileSync(join(STATE, 'miner-cooldown.json'), 'utf8')) } catch {}
+      const byModel = {}
+      for (const r of ready) byModel[r.model] = (byModel[r.model] || 0) + 1
+      const top = Object.entries(stats).sort((a, b) => (b[1].ok || 0) - (a[1].ok || 0)).slice(0, 5)
+      const models = Object.entries(byModel).map(([m, n]) => `${m}: ${n}`).join('\n') || '—'
+      const proven = top.map(([m, s]) => `${m.slice(0, 10)}… settled ${s.ok || 0}x`).join('\n') || 'none yet'
+      return `<b>Miners</b>\nready <b>${ready.length}</b> · cooling down <b>${Object.keys(cool).length}</b>\n\nby model:\n<pre>${esc(models)}</pre>\n\nproven settlers:\n<pre>${esc(proven)}</pre>`
+    }
+    case 'settled': {
+      const d = await node([join(DIR, 'vouchers.mjs'), '--config', CFG])
+      const mints = wibAll(d.split('\n').filter((l) => l.trim().startsWith('2026-')).slice(0, 8))
+      return `<b>Recent settlements</b>\n<pre>${esc(mints.join('\n') || 'none yet')}</pre>`
+    }
+    case 'expired': {
+      const out = await node([join(DIR, 'reclaim_extra.mjs'), '--all', '--dry-run',
+        '--keystore', KS, '--rpc', RPC], 180000)
+      const rows = out.split('\n').filter((l) => l.trim().startsWith('{')).map((l) => {
+        try { return JSON.parse(l) } catch { return null }
+      }).filter(Boolean)
+      if (!rows.length) return '<b>Channels</b>\nno open channel (or the RPC did not answer)'
+      const lines = rows.slice(0, 10).map((r) => {
+        const when = r.blocksLeft === undefined ? (r.code || '')
+          : (r.blocksLeft >= 0 ? `due in ${r.blocksLeft} blocks` : 'DUE now')
+        return `${String(r.channel).slice(0, 10)}… ${r.state} ${r.escrowFlop ?? '?'} FLOP · ${when}`
+      })
+      return `<b>Open channels</b> (${rows.length})\n<pre>${esc(lines.join('\n'))}</pre>`
+    }
+    case 'status':
+    default: {
+      const s = await node([join(DIR, 'status.mjs'), '--config', CFG])
+      const rows = s.split('\n').filter((l) => l.trim())
+      const budget = (() => {
+        try {
+          const b = JSON.parse(readFileSync(join(STATE, 'daily-budget.json'), 'utf8'))
+          return `spend ${b.spent}/${process.env.FLOP_DAILY_SPEND_TARGET || 500} FLOP · grants ${b.grants} (max 3/24h)`
+        } catch { return 'spend —' }
+      })()
+      const last = (() => {
+        try {
+          const l = readFileSync(join(STATE, 'logs', 'win2-claim.log'), 'utf8').trim().split('\n').pop() || ''
+          return toWib(l)
+        } catch { return '—' }
+      })()
+      return `<b>FLOP farm</b>\n<pre>${esc(rows.slice(-4).join('\n'))}</pre>\n📊 ${esc(budget)}\n🕒 last claim: ${esc(last)}\n🚰 ${await faucetInfo()}`
+    }
+  }
+}
+
+async function sendHome(chatId, editId) {
+  const text = await view('home')
+  if (editId) {
+    const r = await api('editMessageText', { chat_id: chatId, message_id: editId, text, parse_mode: 'HTML', reply_markup: KEYBOARD, disable_web_page_preview: true })
+    if (r.ok) return
+  }
+  await api('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', reply_markup: KEYBOARD, disable_web_page_preview: true })
+}
+
+const readOffset = () => { try { return Number(readFileSync(OFFSET_FILE, 'utf8').trim()) || 0 } catch { return 0 } }
+const saveOffset = (n) => { try { writeFileSync(OFFSET_FILE, String(n)) } catch {} }
+
+let offset = readOffset()
+let stopping = false
+process.on('SIGTERM', () => { stopping = true })
+process.on('SIGINT', () => { stopping = true })
+
+while (!stopping) {
+  let res
+  try {
+    res = await (await fetch(`https://api.telegram.org/bot${token}/getUpdates?timeout=45&offset=${offset}&allowed_updates=%5B%22message%22%2C%22callback_query%22%5D`,
+      { signal: AbortSignal.timeout(60000) })).json()
+  } catch { await new Promise((r) => setTimeout(r, 3000)); continue }
+  if (!res.ok) { await new Promise((r) => setTimeout(r, 5000)); continue }
+
+  for (const u of res.result || []) {
+    offset = u.update_id + 1
+    saveOffset(offset)
+
+    const chatId = String(u.message?.chat?.id || u.callback_query?.message?.chat?.id || '')
+    if (chatId !== owner) continue          // never answer a stranger, even with a valid token
+
+    if (u.callback_query) {
+      const cq = u.callback_query
+      const action = String(cq.data || '').split(':')[1] || 'home'
+      await api('answerCallbackQuery', { callback_query_id: cq.id, text: 'reading the chain…' })
+      const text = await view(action)
+      const r = await api('editMessageText', {
+        chat_id: chatId, message_id: cq.message.message_id, text, parse_mode: 'HTML',
+        reply_markup: KEYBOARD, disable_web_page_preview: true,
+      })
+      if (!r.ok) await api('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', reply_markup: KEYBOARD })
+      continue
+    }
+
+    const text = String(u.message?.text || '')
+    if (text.startsWith('/start') || text.startsWith('/menu') || text.startsWith('/status')) {
+      await sendHome(chatId)
+    }
+  }
+}
