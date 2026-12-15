@@ -38,8 +38,8 @@ fi
 
 # 2. escrow from balance
 NEW=$(awk -v b="$BAL" 'BEGIN{e=int(b*0.50); if(e<1)e=1; if(e>25)e=25; print e}')
-for f in "${FLOP_CONFIG:-config.json}"; do
-  [ -f "$f" ] || continue
+f="${FLOP_CONFIG:-config.json}"
+if [ -f "$f" ]; then
   CUR=$(python3 -c "import json;print(json.load(open('$f')).get('escrow',0))" 2>/dev/null || echo 0)
   if [ "$CUR" != "$NEW" ]; then
     python3 - "$f" "$NEW" <<'PY'
@@ -55,7 +55,7 @@ PY
     echo "escrow $CUR -> $NEW in $f (balance $BAL)"
     CHANGED=1
   fi
-done
+fi
 
 # 3. close channels whose deadline passed
 if [ -f "$FLOP_STATE/state/sdk-intent.json" ]; then

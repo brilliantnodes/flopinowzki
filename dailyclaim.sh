@@ -49,5 +49,6 @@ done
 AFTER=$(node "$FLOP_DIR/bal.mjs" "$KS" 2>/dev/null | tail -1)
 LINE="daily claim: $tries attempt(s), $granted grant(s), balance $BEFORE -> $AFTER FLOP - $stop"
 echo "$LINE" >> "$LOG"
-echo "$LINE"
+# --quiet keeps the line in the log only, so a cron tick with nothing to say says nothing
+[ "$QUIET" = "1" ] || echo "$LINE"
 exit 0

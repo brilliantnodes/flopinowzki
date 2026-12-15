@@ -50,7 +50,7 @@ for i in $(seq 1 "$ROUNDS"); do
   miner=${pick%%|*}; rest=${pick#*|}; ep=${rest%%|*}; rest=${rest#*|}; model=${rest%%|*}; floor=${rest##*|}
 
   echo "round $i/$ROUNDS - $ep (floor $floor) - balance $bal FLOP - escrow $ESCROW"
-  out=$(FLOP_KEY_PASSWORD="${FLOP_KEY_PASSWORD:-$(cat "${FLOP_PASSFILE:-wallets/password.txt}" 2>/dev/null)}" \
+  out=$(FLOP_KEY_PASSWORD="${FLOP_KEY_PASSWORD:-$(cat "$PASSFILE" 2>/dev/null)}" \
         timeout 640 node session.mjs --keystore "$KS" \
         --miner "$miner" --endpoint "$ep" --model "$model" \
         --escrow "$ESCROW" --max-tokens 512 --timeout 600 --duration 900 --fee-ceiling 86 2>&1 \
