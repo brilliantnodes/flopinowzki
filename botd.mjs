@@ -6,23 +6,48 @@
 // configured chat is answered, so a leaked token still does not let a stranger read the farm.
 // Every button re-reads the chain. Times are rendered in WIB (UTC+7): the operator reads this from
 // Jakarta, and a UTC timestamp is one more conversion to do at a glance.
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync, readdirSync, statSync } from 'node:fs'
 import { execFile } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
-const STATE = process.env.FLOP_STATE || '$FLOP_STATE'
+const STATE = process.env.FLOP_STATE || HERE
 const DIR = process.env.FLOP_DIR || HERE
-const CFG = process.env.FLOP_CONFIG || 'config.win2.json'
-const KS = process.env.FLOP_KEYSTORE || '$FLOP_STATE/wallet.json'
+const CFG = process.env.FLOP_CONFIG || 'config.json'
+// the keystore follows the config unless one is named: no machine's filename belongs in the code
+const KS = process.env.FLOP_KEYSTORE || (() => {
+  try {
+    const w = JSON.parse(readFileSync(join(DIR, CFG), 'utf8')).wallets?.[0] || {}
+    return w.keystore ? join(DIR, w.keystore) : join(DIR, 'wallets', 'my-wallet.json')
+  } catch { return join(DIR, 'wallets', 'my-wallet.json') }
+})()
 const RPC = process.env.FLOP_RPC_WS || 'wss://testnet.flop.network'
 const OFFSET_FILE = join(STATE, 'tg', 'offset')
 const WIB_MS = 7 * 3600 * 1000
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
-const token = readFileSync(join(STATE, 'tg', 'token'), 'utf8').trim()
-const owner = readFileSync(join(STATE, 'tg', 'chat'), 'utf8').trim()
+// each wallet writes logs/<name>-claim.log; take the freshest unless one is named explicitly
+function claimLog() {
+  if (process.env.FLOP_CLAIM_LOG) return process.env.FLOP_CLAIM_LOG
+  try {
+    const dir = join(STATE, 'logs')
+    const files = readdirSync(dir).filter((f) => f.endsWith('-claim.log')).map((f) => join(dir, f))
+    if (!files.length) return join(dir, 'claim.log')
+    return files.map((f) => [f, statSync(f).mtimeMs]).sort((a, b) => b[1] - a[1])[0][0]
+  } catch { return join(STATE, 'logs', 'claim.log') }
+}
+
+// a missing token is a configuration state, not a crash: say so once and exit 0 so a supervisor
+// does not restart-loop a daemon that has nothing to poll with
+const readOr = (path, what) => {
+  try { return readFileSync(path, 'utf8').trim() } catch {
+    console.error(`botd: ${what} missing at ${path} — see presets/README.md, then restart`)
+    process.exit(0)
+  }
+}
+const token = readOr(join(STATE, 'tg', 'token'), 'bot token')
+const owner = readOr(join(STATE, 'tg', 'chat'), 'chat id')
 
 // "2026-12-15 19:02:41" (UTC) -> "15 Dec 02:02 WIB"
 export function toWib(raw) {
@@ -107,6 +132,7 @@ async function remoteView(idx, action) {
   return idx === 0 ? view(action) : `<b>${esc(box.name)}</b>\nbox did not answer — try Refresh`
 }
 
+const fx = (n) => Number(n || 0).toFixed(2)
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 const wibAll = (lines) => lines.map((l) => l.replace(/(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}):\d{2}Z?/, (_, d, t) => toWib(`${d} ${t}`)))
 
@@ -126,8 +152,8 @@ async function faucetInfo() {
     const { f, a, q, pool } = await limits()
     const pct = pool.limitFlop ? Math.round((pool.remainingFlop / pool.limitFlop) * 100) : null
     return [
-      `status <b>${f.status}</b> · funded ${f.funded}`,
-      `queue ${q.waiting ?? '?'} waiting · accepting ${q.accepting ?? '?'}/${q.capacity ?? '?'}`,
+      `status <b>${esc(f.status)}</b> · funded ${esc(f.funded)}`,
+      `queue ${esc(q.waiting ?? '?')} waiting · accepting ${esc(q.accepting ?? '?')}/${esc(q.capacity ?? '?')}`,
       `refill ${a.refillSpendMultiplier ?? '?'}x spend · cap ${a.rolling24HourCapFlop ?? '?'} FLOP/24h · floor ${a.minimumRefillSpendFlop ?? '?'}`,
       `refill pool left ${pool.remainingFlop ?? '?'}${pct === null ? '' : ` (${pct}%)`}`,
     ].join('\n')
@@ -146,12 +172,17 @@ async function dashboard() {
   const vou = (await node([join(DIR, 'vouchers.mjs'), '--config', CFG, '--total'], 60000)).trim()
   const budget = (() => {
     let spent = 0
-    try { spent = JSON.parse(readFileSync(join(STATE, 'daily-budget.json'), 'utf8')).spent || 0 } catch {}
+    try {
+      const b = JSON.parse(readFileSync(join(STATE, 'daily-budget.json'), 'utf8'))
+      // yesterday's spend is not today's: step.sh resets the file, but a card read before that
+      // first tick would otherwise report the previous day as if it were this one
+      if (b.date === new Date().toISOString().slice(0, 10)) spent = b.spent || 0
+    } catch {}
     // the faucet's own finalized lines are the authority on how many grants landed today
     const today = new Date().toISOString().slice(0, 10)
     let grants = 0
     try {
-      grants = readFileSync(join(STATE, 'logs', 'win2-claim.log'), 'utf8')
+      grants = readFileSync(claimLog(), 'utf8')
         .split('\n').filter((l) => l.startsWith(today) && l.includes('finalized')).length
     } catch {}
     return { spent, grants }
@@ -161,7 +192,7 @@ async function dashboard() {
   try { cool = Object.keys(JSON.parse(readFileSync(join(STATE, 'miner-cooldown.json'), 'utf8'))).length } catch {}
   const last = (() => {
     try {
-      const l = readFileSync(join(STATE, 'logs', 'win2-claim.log'), 'utf8').trim().split('\n').pop() || ''
+      const l = readFileSync(claimLog(), 'utf8').trim().split('\n').pop() || ''
       return toWib(l)
     } catch { return '—' }
   })()
@@ -171,7 +202,7 @@ async function dashboard() {
     faucet = `${f.status} · ${q.waiting ?? '?'} waiting`
   } catch {}
   const ok = (v) => (v && /^[0-9.]+$/.test(v) ? v : '?')
-  return `<b>FLOP farm</b>
+  return `<b>${esc(process.env.FLOP_LABEL || 'FLOP farm')}</b>
 
 💰 Balance   : <b>${ok(bal)}</b> FLOP
 🎟 Vouchers  : <b>${ok(vou)}</b>
@@ -192,7 +223,7 @@ async function view(action) {
     case 'vou': {
       const total = (await node([join(DIR, 'vouchers.mjs'), '--config', CFG, '--total'])).trim()
       const detail = await node([join(DIR, 'vouchers.mjs'), '--config', CFG])
-      const mints = wibAll(detail.split('\n').filter((l) => l.trim().startsWith('2026-')).slice(0, 5))
+      const mints = wibAll(detail.split('\n').filter((l) => /^\d{4}-\d{2}-\d{2}/.test(l.trim())).slice(0, 5))
       return `<b>Vouchers</b>\ntotal <b>${esc(total || '?')}</b>\n\nlatest mints:\n<pre>${esc(mints.join('\n') || '—')}</pre>`
     }
     case 'faucet':
@@ -213,7 +244,7 @@ async function view(action) {
     }
     case 'settled': {
       const d = await node([join(DIR, 'vouchers.mjs'), '--config', CFG])
-      const mints = wibAll(d.split('\n').filter((l) => l.trim().startsWith('2026-')).slice(0, 8))
+      const mints = wibAll(d.split('\n').filter((l) => /^\d{4}-\d{2}-\d{2}/.test(l.trim())).slice(0, 8))
       return `<b>Recent settlements</b>\n<pre>${esc(mints.join('\n') || 'none yet')}</pre>`
     }
     case 'expired': {

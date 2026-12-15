@@ -10,9 +10,13 @@
 //   node notify.mjs --html "<b>bold</b>"   already-valid HTML
 //   node notify.mjs --html --buttons "..."  HTML plus the inline keyboard
 import { readFileSync, existsSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-const TOKEN_FILE = process.env.FLOP_BOT_TOKEN_FILE || '$FLOP_STATE/tg/token'
-const CHAT_FILE = process.env.FLOP_BOT_CHAT_FILE || '$FLOP_STATE/tg/chat'
+const HERE = dirname(fileURLToPath(import.meta.url))
+const STATE = process.env.FLOP_STATE || HERE
+const TOKEN_FILE = process.env.FLOP_BOT_TOKEN_FILE || join(STATE, 'tg', 'token')
+const CHAT_FILE = process.env.FLOP_BOT_CHAT_FILE || join(STATE, 'tg', 'chat')
 
 const read = (p) => {
   try { return existsSync(p) ? readFileSync(p, 'utf8').trim() : '' } catch { return '' }
@@ -36,7 +40,7 @@ const WAKE_URL = process.env.FLOP_WAKE_URL || ''
 const IDX = Math.max(0, Number(process.env.FLOP_BOX_INDEX || 0) || 0)
 const BOXES = (() => {
   try {
-    return JSON.parse(readFileSync('$FLOP_STATE/boxes.json', 'utf8'))
+    return JSON.parse(readFileSync(join(STATE, 'boxes.json'), 'utf8'))
   } catch {
     return [{ name: 'main' }]
   }

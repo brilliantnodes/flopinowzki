@@ -37,17 +37,21 @@ TODAY=$(date -u +%Y-%m-%d)
 
 fresh() { "$FLOP_DIR/balcached.sh" --fresh "$KS" 2>/dev/null | tail -1; }
 
-# grants come from the claim log, not from a hand-kept counter: the faucet is the authority and a
-# counter drifts every time a round is counted twice or a run is restarted
-LOG=$FLOP_STATE/logs/win2-claim.log
-grants=0
-if [ -f "$LOG" ]; then
-  grants=$(grep -c "^$TODAY .*finalized" "$LOG" 2>/dev/null || echo 0)
+# The claim log is the nicest evidence of a grant, but it is not the only one: a run can be pointed at
+# a log that does not exist yet, and then only the budget remembers. Take whichever is higher.
+LOG=${FLOP_CLAIM_LOG:-}
+if [ -z "$LOG" ]; then
+  LOG=$(ls -t "$FLOP_STATE"/logs/*-claim.log 2>/dev/null | head -1)
+  LOG=${LOG:-$FLOP_STATE/logs/claim.log}
 fi
-case "$grants" in ''|*[!0-9]*) grants=0;; esac
+log_grants=0
+if [ -f "$LOG" ]; then
+  log_grants=$(grep -c "^$TODAY .*finalized" "$LOG" 2>/dev/null || echo 0)
+fi
+case "$log_grants" in ''|*[!0-9]*) log_grants=0;; esac
 
 # budget: reset on a new UTC day, otherwise carry today's spend forward
-read -r spent _ <<<"$(node -e '
+read -r spent budget_grants <<<"$(node -e '
 const fs = require("fs")
 const f = process.argv[1], today = process.argv[2]
 let b = { date: today, spent: 0, grants: 0 }
@@ -55,7 +59,9 @@ try { const j = JSON.parse(fs.readFileSync(f, "utf8")); if (j && j.date === toda
 console.log(`${b.spent || 0} ${b.grants || 0}`)
 ' "$BUDGET" "$TODAY" 2>/dev/null || echo "0 0")"
 case "$spent" in ''|*[!0-9.]*) spent=0;; esac
-case "$grants" in ''|*[!0-9]*) grants=0;; esac
+case "$budget_grants" in ''|*[!0-9]*) budget_grants=0;; esac
+grants=$log_grants
+[ "$budget_grants" -gt "$grants" ] && grants=$budget_grants
 
 save_budget() {
   node -e '

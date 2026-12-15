@@ -21,3 +21,4 @@ miner-cooldown.json
 *.tmp
 daily-budget.json
 boxes.json
+tg/

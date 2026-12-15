@@ -12,15 +12,18 @@ FLOP_STATE=${FLOP_STATE:-$FLOP_DIR}
 export FLOP_STATE
 CFG=${FLOP_CONFIG:-config.json}
 KS=${FLOP_KEYSTORE:-}
+TARGET_SPEND=${FLOP_DAILY_SPEND_TARGET:-500}
+MAX_GRANTS=${FLOP_GRANTS_PER_DAY:-3}
 set -uo pipefail
 cd "$FLOP_DIR" || exit 1
 
-# fall back to the keystore named in the config, so the card works with nothing exported
+# paths reach python as arguments, never pasted into its source: a directory with a quote in it
+# used to break the card (or worse, run whatever the quote let through)
 if [ -z "$KS" ] || [ ! -f "$KS" ]; then
-  KS=$(python3 -c "
-import json
-try: print(json.load(open('$CFG'))['wallets'][0]['keystore'])
-except Exception: print('wallets/my-wallet.json')" 2>/dev/null || echo 'wallets/my-wallet.json')
+  KS=$(python3 -c '
+import json, sys
+try: print(json.load(open(sys.argv[1]))["wallets"][0]["keystore"])
+except Exception: print("wallets/my-wallet.json")' "$CFG" 2>/dev/null || echo 'wallets/my-wallet.json')
 fi
 
 bal=$("$FLOP_DIR/balcached.sh" --fresh "$KS" 2>/dev/null | tail -1)
@@ -28,19 +31,32 @@ vou=$(node "$FLOP_DIR/vouchers.mjs" --config "$CFG" --total 2>/dev/null | tail -
 case "$bal" in ''|*[!0-9.]*) bal="?";; esac
 case "$vou" in ''|*[!0-9.]*) vou="?";; esac
 
-LOG=$FLOP_STATE/logs/win2-claim.log
+# each wallet writes its own <name>-claim.log; FLOP_CLAIM_LOG overrides, otherwise take the newest
+LOG=${FLOP_CLAIM_LOG:-}
+if [ -z "$LOG" ]; then
+  LOG=$(ls -t "$FLOP_STATE"/logs/*-claim.log 2>/dev/null | head -1)
+  LOG=${LOG:-$FLOP_STATE/logs/claim.log}
+fi
 TODAY=$(date -u +%Y-%m-%d)
 grants=0
 [ -f "$LOG" ] && grants=$(grep -c "^$TODAY .*finalized" "$LOG" 2>/dev/null || echo 0)
 case "$grants" in ''|*[!0-9]*) grants=0;; esac
 
+# the budget file only counts if it belongs to today (UTC), otherwise it is yesterday's number
 spent=$(node -e '
-const fs=require("fs"),f=process.argv[1]
-try{const b=JSON.parse(fs.readFileSync(f,"utf8"));console.log(b.spent||0)}catch{console.log(0)}
-' "$FLOP_STATE/daily-budget.json" 2>/dev/null || echo 0)
+const fs = require("fs")
+const [f, today] = process.argv.slice(1)
+try {
+  const b = JSON.parse(fs.readFileSync(f, "utf8"))
+  console.log(b.date === today ? b.spent || 0 : 0)
+} catch { console.log(0) }
+' "$FLOP_STATE/daily-budget.json" "$TODAY" 2>/dev/null || echo 0)
 
 pending=$(node "$FLOP_DIR/journal.mjs" list 2>/dev/null | wc -l | tr -d ' ')
-cool=$(python3 -c "import json;print(len(json.load(open('$FLOP_STATE/miner-cooldown.json'))))" 2>/dev/null || echo 0)
+cool=$(python3 -c '
+import json, sys
+try: print(len(json.load(open(sys.argv[1]))))
+except Exception: print(0)' "$FLOP_STATE/miner-cooldown.json" 2>/dev/null || echo 0)
 
 # the log writes UTC; the operator reads WIB
 last="—"
@@ -56,8 +72,8 @@ try:
   print(f\"{f.get('status')} · {q.get('waiting','?')} waiting\")
 except Exception: print('unreadable')" 2>/dev/null || echo "unreadable")
 
-card=$(printf '<b>${FLOP_LABEL:-FLOP farm}</b>\n\n💰 Balance   : <b>%s</b> FLOP\n🎟 Vouchers  : <b>%s</b>\n📊 Today     : %s/500 FLOP spent · %s grants (max 3/24h)\n⏳ Orders    : %s pending · %s miners cooling\n🚰 Faucet    : %s\n🕒 Last claim: %s' \
-  "$bal" "$vou" "$spent" "$grants" "$pending" "$cool" "$faucet" "$last")
+card=$(printf '<b>%s</b>\n\n💰 Balance   : <b>%s</b> FLOP\n🎟 Vouchers  : <b>%s</b>\n📊 Today     : %s/%s FLOP spent · %s grants (max %s/24h)\n⏳ Orders    : %s pending · %s miners cooling\n🚰 Faucet    : %s\n🕒 Last claim: %s' \
+  "${FLOP_LABEL:-FLOP farm}" "$bal" "$vou" "$spent" "$TARGET_SPEND" "$grants" "$MAX_GRANTS" "$pending" "$cool" "$faucet" "$last")
 
 if [ "${1:-}" = "--dry-run" ]; then
   printf '%s\n' "$card" | sed 's/<[^>]*>//g'

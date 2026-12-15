@@ -9,7 +9,9 @@
 #   ./bot.sh "settled escrow 40"
 #   ./bot.sh --html "<b>grant</b> +150 FLOP"
 FLOP_DIR=${FLOP_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}
+FLOP_STATE=${FLOP_STATE:-$FLOP_DIR}
 set -uo pipefail
+# both files live under the state dir, so nothing here names one machine's layout
 [ -f "${FLOP_BOT_TOKEN_FILE:-$FLOP_STATE/tg/token}" ] || exit 0
 [ -f "${FLOP_BOT_CHAT_FILE:-$FLOP_STATE/tg/chat}" ] || exit 0
 timeout 20 node "$FLOP_DIR/notify.mjs" "$@" >/dev/null 2>&1 || true
