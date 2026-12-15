@@ -191,11 +191,15 @@ def status_snapshot():
     snap = {"balance": None, "vouchers": None, "spent": 0, "grants": 0,
             "faucet_status": "?", "faucet_queue": "?", "last_claim": "—", "age_s": 0}
 
+    # one cache per keystore, so take the freshest .bal-*.cache rather than a fixed name
     try:
-        with open(BAL_CACHE, "r", encoding="utf-8") as fh:
+        caches = [os.path.join(WORK, f) for f in os.listdir(WORK)
+                  if f.startswith(".bal-") and f.endswith(".cache")]
+        cache = max(caches, key=os.path.getmtime) if caches else ""
+        with open(cache, "r", encoding="utf-8") as fh:
             snap["balance"] = fh.read().strip()
-        snap["age_s"] = int(time.time() - os.path.getmtime(BAL_CACHE))
-    except OSError:
+        snap["age_s"] = int(time.time() - os.path.getmtime(cache))
+    except (OSError, ValueError):
         pass
 
     snap["vouchers"] = read_json(SEEN, {}).get("voucher")
