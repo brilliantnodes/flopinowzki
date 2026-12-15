@@ -21,19 +21,24 @@ cd "$FLOP_DIR" || exit 1
 now=$(node "$FLOP_DIR/vouchers.mjs" --config "$CFG" --total 2>/dev/null | tail -1)
 case "$now" in ''|*[!0-9.]*) echo "reconcile: voucher total unavailable"; exit 0;; esac
 
+# one mint is one settlement, so one increase must not credit every pending round. `remaining`
+# starts at the observed total and drops to each credited entry's starting point, which stops the
+# loop as soon as the increase has been consumed.
 credited=0
+remaining=$now
 while :; do
   line=$(node "$FLOP_DIR/journal.mjs" list 2>/dev/null | head -1)
   [ -n "$line" ] || break
   miner=${line%%|*}; rest=${line#*|}; ep=${rest%%|*}; rest=${rest#*|}; before=${rest%%|*}
 
   case "$before" in ''|*[!0-9.]*) before=0;; esac
-  if ! awk "BEGIN{exit !($now > $before)}"; then break; fi
+  if ! awk "BEGIN{exit !($remaining > $before)}"; then break; fi
 
   node "$FLOP_DIR/pick.mjs" --ok "$miner" >/dev/null 2>&1
   node "$FLOP_DIR/journal.mjs" drop 0 >/dev/null 2>&1
-  echo "reconcile: $ep settled late - credited ($before -> $now)"
+  echo "reconcile: $ep settled late - credited ($before -> $remaining)"
   credited=$((credited + 1))
+  remaining=$before
 done
 
 [ "$credited" = "0" ] && echo "reconcile: nothing to credit (voucher $now)"

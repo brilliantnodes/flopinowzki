@@ -14,6 +14,7 @@ node_modules/
 state/
 ready-miners.json
 miner-stats.json
+miner-pending.json
 miner-cooldown.json
 .bal*.cache
 .fundwatch.state

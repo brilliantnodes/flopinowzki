@@ -46,7 +46,7 @@ claim() {
     *1015*|*"rate limited"*) echo "  claim: edge rate limit"; return 2;;
     *low_balance*) echo "  claim: faucet drained"; return 3;;
   esac
-  if [ -n "$before" ] && [ -n "$after" ] && [ "$before" != "$after" ]; then
+  if [ -n "$before" ] && [ -n "$after" ] && awk "BEGIN{exit !($after > $before)}"; then
     echo "  claim: +$(awk -v a="$after" -v b="$before" 'BEGIN{printf "%.2f", a-b}') FLOP ($before -> $after)"
     return 0
   fi
@@ -88,6 +88,7 @@ for escrow in $LADDER; do
     [ "$rc" = "2" ] && { echo "stopping: daily cap"; exit 0; }
     [ "$rc" = "3" ] && { echo "stopping: faucet drained"; exit 0; }
     bal=$(balance)
+    case "$bal" in ''|*[!0-9.]*) continue;; esac
     if awk "BEGIN{exit !($bal >= $TARGET)}"; then echo "  target ${TARGET} reached"; break; fi
   done
 done
