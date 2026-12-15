@@ -10,17 +10,31 @@
 //
 // Nothing is announced twice: the last values seen are kept in state/tg/seen.json, so a restart
 // resumes from what the operator was already told.
-import { readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync, readdirSync, statSync } from 'node:fs'
 import { execFile } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
-const STATE = process.env.FLOP_STATE || '$FLOP_STATE'
+const STATE = process.env.FLOP_STATE || HERE
 const DIR = process.env.FLOP_DIR || HERE
-const CFG = process.env.FLOP_CONFIG || 'config.win2.json'
-const KS = process.env.FLOP_KEYSTORE || '$FLOP_STATE/wallet.json'
-const LOG = join(STATE, 'logs', 'win2-claim.log')
+const CFG = process.env.FLOP_CONFIG || 'config.json'
+// the keystore follows the config unless one is named explicitly
+const KS = process.env.FLOP_KEYSTORE || (() => {
+  try {
+    const w = JSON.parse(readFileSync(join(DIR, CFG), 'utf8')).wallets?.[0] || {}
+    return w.keystore ? join(DIR, w.keystore) : join(DIR, 'wallets', 'my-wallet.json')
+  } catch { return join(DIR, 'wallets', 'my-wallet.json') }
+})()
+// every wallet writes its own <name>-claim.log; the freshest one is the log this box is using
+const LOG = process.env.FLOP_CLAIM_LOG || (() => {
+  try {
+    const dir = join(STATE, 'logs')
+    const files = readdirSync(dir).filter((f) => f.endsWith('-claim.log')).map((f) => join(dir, f))
+    if (!files.length) return join(dir, 'claim.log')
+    return files.map((f) => [f, statSync(f).mtimeMs]).sort((a, b) => b[1] - a[1])[0][0]
+  } catch { return join(STATE, 'logs', 'claim.log') }
+})()
 const SEEN = join(STATE, 'tg', 'seen.json')
 const TICK_MS = Number(process.env.FLOP_WATCH_SECONDS || 20) * 1000
 const LABEL = process.env.FLOP_LABEL || 'FLOP farm'

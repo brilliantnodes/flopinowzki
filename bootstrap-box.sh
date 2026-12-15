@@ -2,13 +2,11 @@
 # bootstrap a fresh sandbox for the FLOP farm: config, systemd units, wake page.
 # Runs on the target box (installed by the caller), reads nothing secret from the command line.
 set -euo pipefail
-DIR=$FLOP_DIR
-STATE=$FLOP_STATE
-LABEL=${1:?usage: bootstrap.sh <LABEL> <keystore> <bot-owner>}
+DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+STATE=${FLOP_STATE:-$(dirname "$DIR")}
+AGENT_HOME=${HOME:-/root}
+LABEL=${1:?usage: bootstrap-box.sh <LABEL> <keystore>}
 KS=${2:?keystore}
-set -a
-. $FLOP_STATE/env 2>/dev/null || true
-set +a
 
 cd "$DIR"
 
@@ -27,7 +25,7 @@ json.dump(cfg, open(f"{dir_}/config.json", "w"), indent=2)
 print("config.json ->", cfg["wallets"][0]["keystore"])
 PY
 
-mkdir -p "$STATE/logs" "$STATE/tg" $FLOP_STATE/state
+mkdir -p "$STATE/logs" "$STATE/tg" "$STATE/state"
 # the bot token and chat are the same bot the main box talks to; the label keeps the lines apart
 if [ -n "${BOT_TOKEN:-}" ] && [ ! -f "$STATE/tg/token" ]; then
   printf '%s\n' "$BOT_TOKEN" > "$STATE/tg/token"; chmod 600 "$STATE/tg/token"
@@ -45,7 +43,7 @@ Wants=network-online.target
 Type=oneshot
 User=user
 WorkingDirectory=$DIR
-Environment=HOME=$HOME
+Environment=HOME=$AGENT_HOME
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
 Environment=FLOP_DIR=$DIR
 Environment=FLOP_STATE=$STATE
@@ -85,7 +83,7 @@ Wants=network-online.target
 Type=simple
 User=user
 WorkingDirectory=$DIR
-Environment=HOME=$HOME
+Environment=HOME=$AGENT_HOME
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
 Environment=FLOP_DIR=$DIR
 Environment=FLOP_STATE=$STATE
@@ -117,7 +115,7 @@ StartLimitIntervalSec=0
 [Service]
 User=user
 Group=user
-Environment=HOME=$HOME
+Environment=HOME=$AGENT_HOME
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
 Type=simple
 ExecStart=/usr/bin/python3 /usr/local/lib/keepawake/health.py 3000
