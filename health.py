@@ -5,12 +5,12 @@ GET  /healthz          -> 200 "ok"    plain text, for a free uptime monitor
 GET  /wake             -> 200         one-tap page: loading it wakes the machine, and it shows the
                                       live farm numbers (balance, vouchers, today's spend, faucet)
 GET  /api/status       -> 200         the same numbers as JSON, for the page's 15-second refresh
-POST /claim            -> 202         run $FLOP_STATE/daily.sh, detached
+POST /claim            -> 202         run <state>/daily.sh, detached
 GET  /claim/status     -> 200         last run: started/finished, exit code, log path
 GET  /                 -> 200 "ok"
 
 Auth: header `X-Claim-Token` or `?token=`, compared against
-$FLOP_STATE/trigger.token. No token, no run - and the token never
+<state>/trigger.token. No token, no run - and the token never
 appears in a response, a log line or this file.
 
 A request to a published port wakes a paused sandbox, which is what makes a daily
