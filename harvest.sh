@@ -22,7 +22,6 @@ KS=${FLOP_KEYSTORE:-wallets/my-wallet.json}
 CYCLES=${1:-5}
 ESCROW=${2:-1}
 CLAIM_MIN=${3:-5}
-end=$(( $(date +%s) + CLAIM_MIN * 60 ))
 
 balance() { node "$FLOP_DIR/bal.mjs" "$KS" 2>/dev/null | tail -1; }
 vouchers() { node "$FLOP_DIR/vouchers.mjs" --config "$CFG" --total 2>/dev/null | tail -1; }
