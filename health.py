@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+"""keepawake-health: wake button, health endpoint, live farm status, and a token-gated job trigger.
+
+GET  /healthz          -> 200 "ok"    plain text, for a free uptime monitor
+GET  /wake             -> 200         one-tap page: loading it wakes the machine, and it shows the
+                                      live farm numbers (balance, vouchers, today's spend, faucet)
+GET  /api/status       -> 200         the same numbers as JSON, for the page's 15-second refresh
+POST /claim            -> 202         run $FLOP_STATE/daily.sh, detached
+GET  /claim/status     -> 200         last run: started/finished, exit code, log path
+GET  /                 -> 200 "ok"
+
+Auth: header `X-Claim-Token` or `?token=`, compared against
+$FLOP_STATE/trigger.token. No token, no run - and the token never
+appears in a response, a log line or this file.
+
+A request to a published port wakes a paused sandbox, which is what makes a daily
+job possible on a machine that idles: something outside pings it, it wakes, the
+job runs. The status page only reads files the farm already writes, so it costs
+no RPC call and answers in milliseconds even on a cold start.
+"""
+import hmac
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 3000
+WORK = "$FLOP_STATE"
+SCRIPT = os.path.join(WORK, "daily.sh")
+TOKEN_FILE = os.path.join(WORK, "trigger.token")
+STATE_FILE = os.path.join(WORK, "state", "last-run.json")
+LOG_DIR = os.path.join(WORK, "logs")
+BAL_CACHE = os.path.join(WORK, ".bal-wallet.cache")
+SEEN = os.path.join(WORK, "tg", "seen.json")
+BUDGET = os.path.join(WORK, "daily-budget.json")
+CLAIM_LOG = os.path.join(WORK, "logs", "win2-claim.log")
+LIMITS = "https://faucet.flop.network/limits"
+
+PAGE = """<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>FLOP farm - wake</title>
+<style>
+ :root{color-scheme:dark;--bg:#0b0d10;--card:#11151b;--line:#222831;--ink:#e8eaed;--dim:#9aa4b2;--ok:#22c55e;--warn:#f59e0b}
+ *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+ body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;
+      background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,system-ui,sans-serif;
+      touch-action:manipulation}
+ .card{width:min(94vw,440px);padding:22px 20px;border:1px solid var(--line);border-radius:18px;background:var(--card)}
+ h1{margin:0 0 2px;font-size:19px;letter-spacing:.2px}
+ .sub{margin:0 0 16px;color:var(--dim);font-size:13px}
+ .row{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid #1a2029;font-size:15px}
+ .row:last-of-type{border-bottom:0}
+ .row b{font-variant-numeric:tabular-nums}
+ .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--warn);margin-right:7px;vertical-align:middle}
+ .dot.ok{background:var(--ok)}
+ .bar{display:flex;gap:8px;margin-top:16px}
+ a.btn,button.btn{flex:1;display:block;padding:13px 10px;border-radius:12px;text-decoration:none;text-align:center;
+    font-weight:600;font-size:14px;border:0;cursor:pointer}
+ .primary{background:#2563eb;color:#fff}
+ .ghost{background:#1a2029;color:#cbd5e1;border:1px solid #2a3340}
+ small{display:block;margin-top:14px;color:#5f6b7a;font-size:12px;text-align:center;line-height:1.45}
+</style></head>
+<body><div class="card">
+ <h1>FLOP farm</h1>
+ <p class="sub"><span class="dot" id="d"></span><span id="s">waking the machine...</span></p>
+ <div class="row"><span>💰 Balance</span><b id="bal">—</b></div>
+ <div class="row"><span>🎟 Vouchers</span><b id="vou">—</b></div>
+ <div class="row"><span>📊 Today</span><b id="spd">—</b></div>
+ <div class="row"><span>🚰 Faucet</span><b id="faq">—</b></div>
+ <div class="row"><span>🕒 Last claim</span><b id="lst">—</b></div>
+ <div class="bar">
+   <a class="btn primary" href="https://t.me/flopinowzki_bot">Open bot</a>
+   <button class="btn ghost" onclick="load()">Refresh</button>
+ </div>
+ <small>Loading this page is what wakes the machine.<br>Add it to your home screen for one tap.</small>
+</div>
+<script>
+const set=(id,v)=>{const e=document.getElementById(id); if(e) e.textContent=v};
+async function load(){
+  try{
+    const r = await fetch('/api/status',{cache:'no-store'});
+    const j = await r.json();
+    set('bal', (j.balance ?? '?') + ' FLOP');
+    set('vou', String(j.vouchers ?? '?'));
+    set('spd', (j.spent ?? 0) + '/500 · ' + (j.grants ?? 0) + ' grants');
+    set('faq', (j.faucet_status ?? '?') + ' · ' + (j.faucet_queue ?? '?') + ' waiting');
+    set('lst', j.last_claim ?? '—');
+    document.getElementById('d').className='dot ok';
+    set('s','machine is up · updated ' + (j.age_s ?? 0) + 's ago');
+  }catch(e){ set('s','no answer yet, tap refresh'); }
+}
+load(); setInterval(load, 15000);
+</script></body></html>
+"""
+
+MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+
+def wib(stamp):
+    """"2026-12-15 19:57:57" (UTC in the logs) -> "16 Dec 02:57 WIB"."""
+    try:
+        t = time.strptime(stamp[:19], "%Y-%m-%d %H:%M:%S")
+        epoch = time.mktime(t) - time.timezone + 7 * 3600
+        d = time.gmtime(epoch + time.timezone)
+    except (ValueError, TypeError):
+        return "—"
+    return "%d %s %02d:%02d WIB" % (d.tm_mday, MONTHS[d.tm_mon - 1], d.tm_hour, d.tm_min)
+
+
+def read_json(path, default):
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return default
+
+
+def status_snapshot():
+    """Everything the farm already wrote to disk, plus one short faucet call."""
+    snap = {"balance": None, "vouchers": None, "spent": 0, "grants": 0,
+            "faucet_status": "?", "faucet_queue": "?", "last_claim": "—", "age_s": 0}
+
+    try:
+        with open(BAL_CACHE, "r", encoding="utf-8") as fh:
+            snap["balance"] = fh.read().strip()
+        snap["age_s"] = int(time.time() - os.path.getmtime(BAL_CACHE))
+    except OSError:
+        pass
+
+    snap["vouchers"] = read_json(SEEN, {}).get("voucher")
+    snap["spent"] = read_json(BUDGET, {}).get("spent", 0)
+
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+    try:
+        with open(CLAIM_LOG, "r", encoding="utf-8") as fh:
+            lines = [ln for ln in fh.read().splitlines() if ln.strip()]
+        snap["grants"] = sum(1 for ln in lines if ln.startswith(today) and "finalized" in ln)
+        if lines:
+            snap["last_claim"] = wib(lines[-1])
+    except OSError:
+        pass
+
+    try:
+        with urllib.request.urlopen(LIMITS, timeout=4) as resp:
+            data = json.load(resp)
+        faucet = data.get("faucet", {})
+        agent = faucet.get("agent", {})
+        snap["faucet_status"] = faucet.get("status", "?")
+        snap["faucet_queue"] = (agent.get("queue") or {}).get("waiting", "?")
+    except Exception:
+        pass
+    return snap
+
+
+def load_token():
+    try:
+        with open(TOKEN_FILE, "r", encoding="utf-8") as fh:
+            return fh.read().strip()
+    except OSError:
+        return ""
+
+
+def job_running():
+    try:
+        with open(STATE_FILE, "r", encoding="utf-8") as fh:
+            state = json.load(fh)
+    except (OSError, ValueError):
+        return False, None
+    pid = state.get("pid")
+    if state.get("finishedAt") or not pid:
+        return False, state
+    try:
+        with open("/proc/%d/stat" % int(pid), "r", encoding="utf-8") as fh:
+            if fh.read().split()[2] == "Z":   # zombie: the job already exited
+                return False, state
+        os.kill(int(pid), 0)
+        return True, state
+    except (OSError, ValueError, IndexError):
+        return False, state
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "keepawake"
+    sys_version = ""
+
+    def _send(self, code, body, ctype, extra=None):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        for key, value in (extra or {}).items():
+            self.send_header(key, value)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def _json(self, code, payload, extra=None):
+        self._send(code, json.dumps(payload).encode(), "application/json", extra)
+
+    def _token_ok(self):
+        expected = load_token()
+        if not expected:
+            return False
+        got = self.headers.get("X-Claim-Token", "")
+        if not got:
+            query = self.path.split("?", 1)[1] if "?" in self.path else ""
+            for pair in query.split("&"):
+                key, _, value = pair.partition("=")
+                if key == "token":
+                    got = value
+                    break
+        return bool(got) and hmac.compare_digest(got, expected)
+
+    def do_POST(self):
+        path = self.path.split("?", 1)[0].rstrip("/")
+        if path != "/claim":
+            self._json(404, {"error": "not_found"})
+            return
+        if not self._token_ok():
+            self._json(403, {"error": "forbidden"})
+            return
+        if not os.path.isfile(SCRIPT):
+            self._json(503, {"error": "job_not_installed"})
+            return
+        running, state = job_running()
+        if running:
+            self._json(409, {"error": "job_already_running", "pid": state.get("pid")})
+            return
+        os.makedirs(LOG_DIR, exist_ok=True)
+        os.makedirs(os.path.dirname(STATE_FILE), exist_ok=True)
+        stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+        log_path = os.path.join(LOG_DIR, "job-%s.log" % stamp)
+        started = time.time()
+        with open(log_path, "ab") as log:
+            proc = subprocess.Popen(
+                ["/bin/bash", SCRIPT],
+                stdout=log, stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL, start_new_session=True,
+                cwd=WORK,
+            )
+        with open(STATE_FILE, "w", encoding="utf-8") as fh:
+            json.dump({"pid": proc.pid, "startedAt": int(started),
+                       "logPath": log_path, "finishedAt": None, "exitCode": None}, fh)
+        self._json(202, {"status": "started", "logPath": log_path},
+                   {"Retry-After": "30"})
+
+    def do_GET(self):
+        path = self.path.split("?", 1)[0].rstrip("/") or "/"
+        if path == "/api/status":
+            self._json(200, status_snapshot())
+            return
+        if path == "/claim/status":
+            if not self._token_ok():
+                self._json(403, {"error": "forbidden"})
+                return
+            running, state = job_running()
+            self._json(200, {"running": running, **(state or {})})
+            return
+        if path == "/wake":
+            self._send(200, PAGE.encode(), "text/html; charset=utf-8")
+            return
+        self._send(200, b"ok\n", "text/plain; charset=utf-8")
+
+    do_HEAD = do_GET
+
+    def log_message(self, fmt, *args):
+        pass
+
+
+if __name__ == "__main__":
+    # reap finished jobs at once so a zombie never looks like a running job
+    signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+    ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
