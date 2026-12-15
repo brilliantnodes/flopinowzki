@@ -48,7 +48,7 @@ try:
   print(f\"{f.get('status')} · antrean {q.get('waiting','?')}\")
 except Exception: print('?')" 2>/dev/null || echo "?")
 
-card=$(printf '<b>FLOP farm</b>\n\n💰 saldo : <b>%s</b> FLOP\n🎟 voucher: <b>%s</b>\n📊 hari ini: spend %s/500 · grant %s/3\n⏳ pending: %s ronde · cooldown: %s miner\n🚰 faucet: %s\n🕒 claim terakhir: %s' \
+card=$(printf '<b>FLOP farm</b>\n\n💰 saldo : <b>%s</b> FLOP\n🎟 voucher: <b>%s</b>\n📊 hari ini: spend %s/500 · grant %s (maks 3 per 24 jam)\n⏳ pending: %s ronde · cooldown: %s miner\n🚰 faucet: %s\n🕒 claim terakhir: %s' \
   "$bal" "$vou" "$spent" "$grants" "$pending" "$cool" "$faucet" "${last:-—}")
 
 if [ "${1:-}" = "--dry-run" ]; then
