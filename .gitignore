@@ -19,3 +19,4 @@ miner-cooldown.json
 .bal*.cache
 .fundwatch.state
 *.tmp
+daily-budget.json

@@ -1,7 +1,7 @@
 {
   "name": "claim-only",
   "label": "No spending at all: claim what the past spend already earned",
-  "why": "Useful after a heavy day, or while a channel is still locked. With requireBalance false the wallet is never asked to open a session.",
+  "why": "No spending at all: claim only what past spend already earned. Run it through step.sh, whose spend target is 0 - that makes it skip the session entirely instead of opening a channel it cannot pay for. Useful after a heavy day, or while a channel is still locked.",
   "config": {
     "rpc": "wss://testnet.flop.network",
     "faucet": "https://faucet.flop.network",
@@ -33,8 +33,7 @@
       }
     ],
     "genesis": "0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800",
-    "voucherAsset": "",
-    "requireBalance": false
+    "voucherAsset": ""
   },
   "env": {
     "FLOP_DAILY_SPEND_TARGET": "0",

@@ -80,6 +80,7 @@ else
   echo "step: spent $spent/$TARGET_SPEND today, $remaining left, balance $bal FLOP"
 fi
 
+if [ "$remaining" -gt 0 ] || [ "${1:-}" != "" ]; then
 if [ "${1:-}" != "" ]; then
   escrow=$1
 else
@@ -93,7 +94,7 @@ if awk "BEGIN{exit !($bal >= $escrow + 2)}"; then
   v0=$(node "$FLOP_DIR/vouchers.mjs" --config "$CFG" --total 2>/dev/null | tail -1)
   "$FLOP_DIR/push.sh" 1 "$escrow" 2>&1 | grep -vE "^refreshing" | sed 's/^/  /'
   v1=$(node "$FLOP_DIR/vouchers.mjs" --config "$CFG" --total 2>/dev/null | tail -1)
-  if [ -n "$v0" ] && [ -n "$v1" ] && [ "$v1" != "$v0" ]; then
+  if [ -n "$v0" ] && [ -n "$v1" ] && awk "BEGIN{exit !($v1 > $v0)}"; then
     spent=$(awk -v s="$spent" -v e="$escrow" 'BEGIN{printf "%.2f", s+e}')
     echo "  voucher $v0 -> $v1 - spend counted: $spent/$TARGET_SPEND"
     "$FLOP_DIR/bot.sh" "✅ settled · escrow $escrow FLOP · vouchers $v0 → $v1 · spend $spent/$TARGET_SPEND FLOP"
@@ -104,10 +105,16 @@ if awk "BEGIN{exit !($bal >= $escrow + 2)}"; then
 else
   echo "step: balance $bal cannot fund escrow $escrow - claiming only"
 fi
+else
+  # the target is met (or the preset asks for 0): opening a session now would spend FLOP that the
+  # faucet cannot pay back, because the 24h allowance is already full
+  echo "  skipping the session: no room left under today's spend target"
+fi
 
-before=$bal
+before=$(fresh)
+case "$before" in ''|*[!0-9.]*) before=$bal;; esac
 timeout $(( CLAIM_MIN * 60 )) node claim.mjs --config "$CFG" 2>&1 \
-  | grep -E "finalized|granted|daily cap|low_balance" | tail -2 | sed 's/^/  /'
+  | grep -E "finalized|granted|daily cap|low_balance|rate limited|1015" | tail -2 | sed 's/^/  /'
 after=$(fresh)
 case "$after" in ''|*[!0-9.]*) after="?";; esac
 # any rise in the balance during the claim window is a grant: the day's allowance is being used
