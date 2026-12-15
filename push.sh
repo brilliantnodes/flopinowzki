@@ -54,23 +54,27 @@ for i in $(seq 1 "$ROUNDS"); do
   out=$(FLOP_KEY_PASSWORD="${FLOP_KEY_PASSWORD:-$(cat "$PASSFILE" 2>/dev/null)}" \
         timeout 640 node session.mjs --keystore "$KS" \
         --miner "$miner" --endpoint "$ep" --model "$model" \
-        --escrow "$ESCROW" --max-tokens 512 --timeout 600 --duration 900 --fee-ceiling 86 2>&1 \
+        --escrow "$ESCROW" --max-tokens 512 --timeout 600 --duration 900 --fee-ceiling ${FLOP_FEE_CEILING:-120} 2>&1 \
         | grep -oE '\{"ok":[^\n]{0,160}' | tail -1)
 
-  case "$out" in
-    *'"ok":true'*)
-      echo "  settled"
-      node "$FLOP_DIR/pick.mjs" --ok "$miner" >/dev/null 2>&1
-      ;;
-    *TIMEOUT*|*"outcome unknown"*|*DirectSessionError*)
-      echo "  no settlement - parking this miner for 30 min"
-      node "$FLOP_DIR/pick.mjs" --failed "$miner" >/dev/null 2>&1
-      ;;
-    *)
-      echo "  failed: ${out:0:120}"
-      node "$FLOP_DIR/pick.mjs" --failed "$miner" >/dev/null 2>&1
-      ;;
-  esac
+  settled=0
+  case "$out" in *'"ok":true'*) settled=1;; esac
+
+  # "cooperative settlement outcome unknown" describes the client's confirmation, not the chain:
+  # the payment and the voucher mint have been observed to land anyway. Ask the chain before
+  # punishing a miner for a client-side timeout.
+  v1=$(node "$FLOP_DIR/vouchers.mjs" --config "$CFG" --total 2>/dev/null | tail -1)
+  if [ "$settled" = "0" ] && [ -n "$v1" ] && [ -n "$v0" ] && [ "$v1" != "$v0" ]; then
+    echo "  settled on chain (voucher $v0 -> $v1) - the client error was about confirmation"
+    settled=1
+  fi
+
+  if [ "$settled" = "1" ]; then
+    node "$FLOP_DIR/pick.mjs" --ok "$miner" >/dev/null 2>&1
+  else
+    echo "  no settlement and no voucher mint - parking this miner for 30 min"
+    node "$FLOP_DIR/pick.mjs" --failed "$miner" >/dev/null 2>&1
+  fi
 done
 
 echo "done - balance now $(balance) FLOP"

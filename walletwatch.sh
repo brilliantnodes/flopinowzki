@@ -71,3 +71,6 @@ for intent in "$FLOP_STATE"/state/sdk-intent*.json; do
     *) say "reclaim: $R";;
   esac
 done
+
+[ "$CHANGED" = "0" ] && say "balance $BAL FLOP - nothing to do"
+exit 0
