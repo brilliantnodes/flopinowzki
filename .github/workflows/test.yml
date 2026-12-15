@@ -10,7 +10,8 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        node: [20, 22]
+        # 20 reached end of life in April 2026; 22 is the oldest supported LTS here
+        node: [22, 24]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -18,5 +19,9 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci --no-audit --no-fund
-      - run: npx --yes eslint@9 --no-config-lookup -c tests/eslint.config.mjs .
+      - run: npx --yes eslint@9 --no-config-lookup -c tests/eslint.config.mjs . 
+      - name: shellcheck
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
+          shellcheck -S warning *.sh
       - run: npm test

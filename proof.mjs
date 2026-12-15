@@ -79,7 +79,7 @@ export function sessionInfoMessage(challenge, info) {
 // does too rather than accepting two spellings of the same proof
 const hexField = (v, len) => {
   if (typeof v !== 'string') return null
-  if (!new RegExp(`^[0-9a-fA-F]{${len * 2}}$`).test(v)) return null
+  if (!new RegExp(`^[0-9a-f]{${len * 2}}$`).test(v)) return null
   return hexToU8a('0x' + v)
 }
 
@@ -102,7 +102,9 @@ function identityFromWire(w) {
  * expected miner account, and says it is ready for the expected model slug.
  */
 let cryptoReady = null
-export async function verifyInfoProof(proof, { challenge, miner, model }) {
+export const DEFAULT_GENESIS = '0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800'
+
+export async function verifyInfoProof(proof, { challenge, miner, model, genesis = DEFAULT_GENESIS }) {
   if (!cryptoReady) cryptoReady = cryptoWaitReady()
   await cryptoReady
   const fail = (reason) => ({ ok: false, reason })
@@ -123,6 +125,9 @@ export async function verifyInfoProof(proof, { challenge, miner, model }) {
   const backend = proof.backend
 
   if (!genesisHash || !account || !enclaveKey || !signature || !modelIdentity) return fail('malformed proof')
+  // the message is domain-separated by genesis, so without this check a proof from any other
+  // chain (or a fork with the same code) verified as if it belonged to this testnet
+  if (genesis && u8aToHex(genesisHash) !== String(genesis).toLowerCase()) return fail('wrong genesis')
   if (proof.ready !== true) return fail('not ready')
   if (!image || typeof image.version !== 'string' || typeof image.revision !== 'string') return fail('no build info')
   if (backend !== undefined && (!backend || typeof backend.version !== 'string'

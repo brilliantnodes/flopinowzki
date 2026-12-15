@@ -91,7 +91,7 @@ export function password(w) {
     fail('  create it with just the keystore password inside, one line')
     process.exit(1)
   }
-  const pass = readFileSync(w.passfile, 'utf8').trim()
+  const pass = readFileSync(w.passfile, 'utf8').replace(/\r?\n+$/, '')
   if (!pass) {
     fail(`password file is empty for ${w.name}: ${w.passfile}`)
     process.exit(1)
@@ -147,26 +147,33 @@ function readLock(file) {
 
 export function takeLock(w, name) {
   const file = join(w.dir, `.${name}-${w.name}.lock`)
-  const { pid, at } = readLock(file)
-  if (existsSync(file)) {
-    if (!pid) {
-      try { unlinkSync(file) } catch {}                 // empty or damaged: clear it
-    } else {
-      let alive = true
-      try { process.kill(pid, 0) } catch (e) { if (e.code === 'EPERM') alive = true; else alive = false }
-      // a dead pid is a crashed owner: clear it at once, otherwise a crash locks the wallet for
-      // hours. A live pid is respected, unless the lock is older than any real operation — then it
-      // is a recycled pid and the lock is stale.
-      const age = Date.now() - (at || statSync(file).mtimeMs)
-      if (alive && age < LOCK_STALE_MS) return false
-      try { unlinkSync(file) } catch {}
-    }
-  }
+  const create = () => writeFileSync(file, JSON.stringify({ pid: process.pid, at: Date.now() }), { flag: 'wx' })
+
+  // 'wx' is the only atomic step: two processes starting at the same instant cannot both win.
+  // Reading the lock first and deleting it afterwards is what allowed one of them to unlink the
+  // other's brand-new lock between the read and the existsSync check.
+  try { create(); return true } catch (e) { if (e.code !== 'EEXIST') return false }
+
+  let pid = 0
+  let at = 0
   try {
-    // 'wx' = create exclusively: two processes starting at the same instant cannot both win
-    writeFileSync(file, JSON.stringify({ pid: process.pid, at: Date.now() }), { flag: 'wx' })
-    return true
-  } catch { return false }
+    const raw = JSON.parse(readFileSync(file, 'utf8'))
+    // older locks were a bare pid, and a truncated one can parse to a number or a string
+    if (raw && typeof raw === 'object') { pid = Number(raw.pid) || 0; at = Number(raw.at) || 0 }
+    else { pid = Number(raw) || 0 }
+    if (!at) at = statSync(file).mtimeMs      // the file can vanish between read and stat
+  } catch { /* vanished or damaged: treat as stale below */ }
+
+  if (pid) {
+    let alive = true
+    try { process.kill(pid, 0) } catch (e) { alive = e.code === 'EPERM' }
+    // a dead pid is a crashed owner: clear it at once, otherwise a crash locks the wallet for
+    // hours. A live pid is respected, unless the lock is older than any real operation — then it
+    // is a recycled pid and the lock is stale.
+    if (alive && Date.now() - at < LOCK_STALE_MS) return false
+  }
+  try { unlinkSync(file) } catch {}
+  try { create(); return true } catch { return false }
 }
 
 export function dropLock(w, name) {

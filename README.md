@@ -387,6 +387,13 @@ cooldown          none — spend and the cap are what bind
 | `vouchers.mjs` | on-chain voucher stream: mints, total units, recent mints |
 | `scan.mjs` | full directory scan with two-gate probing |
 | `models.mjs` | per-model availability with parallel probing |
+| `cycle.sh` | spend half the balance, take the refill, repeat |
+| `push.sh` | settlement rounds, cheapest ready miner, 30 min cooldown on failure |
+| `dailyclaim.sh` | one burst a day takes the whole faucet allowance |
+| `walletwatch.sh` | escrow from balance, due channels closed, refill when low |
+| `fundwatch.sh` | checks the faucet can actually pay before asking |
+| `pick.mjs` | next miner to try, skipping anyone in cooldown |
+| `bal.mjs` | free balance in FLOP on one line |
 | `proof.mjs` | verifies a miner's `info-proof`: sr25519 signature over the challenge, the miner account, the model identity |
 > The `info-proof` is verified cryptographically: the session key signs the fresh challenge,
 > the miner account in the proof must equal the address the directory advertised, and the model

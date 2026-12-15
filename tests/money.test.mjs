@@ -1,7 +1,7 @@
 // tests/money.test.mjs — the paths that spend and recover money, driven end to end against
 // local stubs: a faucet, a miner, a channel claimer and a session runner. No chain, no network.
 import { createServer } from 'node:http'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, copyFileSync, readdirSync, rmSync, chmodSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync, readFileSync, existsSync, copyFileSync, readdirSync, rmSync, chmodSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -37,7 +37,8 @@ mkdirSync(join(dir, 'wallets'), { recursive: true })
 // node_modules is needed by the scripts: point at the repo's
 const nm = join(dir, 'node_modules')
 try { rmSync(nm, { recursive: true, force: true }) } catch {}
-spawn('ln', ['-s', join(REPO, 'node_modules'), nm]).on('close', () => {})
+// symlinkSync works on every platform (Windows uses a junction) and cannot race the first write
+try { symlinkSync(join(REPO, 'node_modules'), nm, 'junction') } catch {}
 
 const kr = new Keyring({ type: 'sr25519' })
 const miner = kr.addFromUri('//miner-under-test')
@@ -199,7 +200,7 @@ check('claim: 202 -> finalized clears the nonce and records the grant',
 // ---------- 4a2. the request must look like a browser to the WAF ----------
 writeFileSync(join(dir, 'config.ua.json'), JSON.stringify({ ...cfg, faucet: faucetBase, claimMinHours: 0 }, null, 1))
 mode = 'ok'
-const cua = await run(process.execPath, [join(dir, 'claim.mjs'), '--config', join(dir, 'config.ua.json'), '--once'], { cwd: dir })
+await run(process.execPath, [join(dir, 'claim.mjs'), '--config', join(dir, 'config.ua.json'), '--once'], { cwd: dir })
 check('claim: the faucet request carries a browser user-agent', lastUa.includes('Mozilla/5.0'), lastUa.slice(0, 40))
 
 // ---------- 4b. the rolling cap arrives as 429 on the live edge, not as 403 ----------

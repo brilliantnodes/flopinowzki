@@ -126,7 +126,11 @@ async function claimOnce(w) {
   // otherwise a restart orphans an accepted claim forever
   if (st.receipt) {
     const done = await pollReceipt(w, st)
-    if (done === 'granted' || done === 'failed') return done === 'granted' ? 'granted' : 'error'
+    // callers read out.r, so a bare string fell through to the wrong branch; and a receipt that
+    // is still pending must NOT trigger a second POST for the same address
+    if (done === 'granted') return { r: 'granted' }
+    if (done === 'failed') return { r: 'error' }
+    return { r: 'pending' }
   }
   const gap = MIN_GAP_MS - (Date.now() - lastRequestAt)
   if (gap > 0) await sleep(gap)
@@ -149,6 +153,13 @@ async function claimOnce(w) {
     if (ctype.includes('json') || /^\s*[[{]/.test(text)) j = JSON.parse(text)
   } catch { /* a body that times out mid-read is not a claim result */ }
 
+  // Cloudflare 1015 arrives as an HTML page too, so it has to be recognised before the generic
+  // WAF branch or its 600 s backoff never runs
+  if (/error-1015|rate limited/i.test(text)) {
+    const wait = 600e3
+    log(w, 'claim', `${r.status} rate limited by the edge (Cloudflare 1015) — waiting ${wait / 1000}s`)
+    return { r: 'pause', wait }
+  }
   // a WAF in front of the faucet answers with an HTML page, not JSON: that is a block, not a
   // refusal to parse, and hammering it makes the block longer
   if (!ctype.includes('json') && /<html|<!doctype|cloudflare/i.test(text.slice(0, 200))) {

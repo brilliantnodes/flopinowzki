@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# flop_farmOS — autonomous FLOP Testnet wallet automation
+# Author & maintainer: @frianowzki
 # walletwatch.sh — keep the wallet working without being asked.
 #
 # Three jobs, in order of urgency:
@@ -18,7 +20,7 @@ set -uo pipefail
 cd $FLOP_DIR || exit 1
 
 QUIET=0; [ "${1:-}" = "--quiet" ] && QUIET=1
-KS=$FLOP_STATE/wallet.json
+KS=${FLOP_KEYSTORE:-wallets/my-wallet.json}
 LOW=2
 say() { [ "$QUIET" = "1" ] && return 0; echo "$@"; }
 CHANGED=0
@@ -36,15 +38,19 @@ fi
 
 # 2. escrow from balance
 NEW=$(awk -v b="$BAL" 'BEGIN{e=int(b*0.50); if(e<1)e=1; if(e>25)e=25; print e}')
-for f in config.win2.json config.w0.json config.w1.json; do
+for f in "${FLOP_CONFIG:-config.json}"; do
   [ -f "$f" ] || continue
   CUR=$(python3 -c "import json;print(json.load(open('$f')).get('escrow',0))" 2>/dev/null || echo 0)
   if [ "$CUR" != "$NEW" ]; then
     python3 - "$f" "$NEW" <<'PY'
-import json, sys
+import json, os, sys, tempfile
 p, e = sys.argv[1], int(sys.argv[2])
 c = json.load(open(p)); c['escrow'] = e; c['escrowMax'] = max(e, int(c.get('escrowMax', e)))
-json.dump(c, open(p, 'w'), indent=1)
+# write through a temp file: a crash mid-write used to leave a truncated config.json behind
+d = os.path.dirname(os.path.abspath(p)) or '.'
+fd, tmp = tempfile.mkstemp(dir=d, prefix='.cfg-', suffix='.json')
+with os.fdopen(fd, 'w') as fh: json.dump(c, fh, indent=1)
+os.replace(tmp, p)
 PY
     echo "escrow $CUR -> $NEW in $f (balance $BAL)"
     CHANGED=1
@@ -52,10 +58,10 @@ PY
 done
 
 # 3. close channels whose deadline passed
-if [ -f state/sdk-intent.json ]; then
-  CID=$(python3 -c "import json;print((json.load(open('state/sdk-intent.json')) or {}).get('channelId',''))" 2>/dev/null)
+if [ -f "$FLOP_STATE/state/sdk-intent.json" ]; then
+  CID=$(python3 -c "import json;print((json.load(open('$FLOP_STATE/state/sdk-intent.json')) or {}).get('channelId',''))" 2>/dev/null)
   if [ -n "$CID" ]; then
-    R=$(FLOP_KEY_PASSWORD="$(cat $FLOP_STATE/.keypass)" timeout 240 node reclaim_extra.mjs \
+    R=$(FLOP_KEY_PASSWORD="$(cat "${FLOP_PASSFILE:-wallets/password.txt}")" timeout 240 node reclaim_extra.mjs \
         --channel "$CID" --keystore "$KS" --rpc wss://testnet.flop.network 2>&1 | tail -1)
     case "$R" in
       *'"ok":true'*) echo "reclaimed $CID"; CHANGED=1;;

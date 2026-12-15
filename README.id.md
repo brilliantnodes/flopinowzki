@@ -388,6 +388,13 @@ cooldown          tidak ada — yang mengikat adalah spend dan cap
 | `vouchers.mjs` | stream voucher on-chain: mints, total unit, mint terakhir |
 | `scan.mjs` | scan penuh direktori dengan probe dua gate |
 | `models.mjs` | ketersediaan per model dengan probe paralel |
+| `cycle.sh` | belanja separuh saldo, ambil refill, ulangi |
+| `push.sh` | ronde settlement, miner termurah, cooldown 30 menit saat gagal |
+| `dailyclaim.sh` | sekali sehari borong seluruh jatah faucet |
+| `walletwatch.sh` | escrow dari saldo, tutup channel jatuh tempo, isi ulang saat rendah |
+| `fundwatch.sh` | cek faucet sanggup bayar sebelum meminta |
+| `pick.mjs` | miner berikutnya, melewati yang cooldown |
+| `bal.mjs` | saldo FLOP satu baris |
 | `proof.mjs` | verifikasi `info-proof` miner: tanda tangan sr25519 atas challenge, akun miner, dan identitas model |
 > `info-proof` diverifikasi secara kriptografis: session key menandatangani challenge baru, akun di
 > dalam proof harus sama dengan alamat yang diiklankan direktori, dan identitas model ikut di-hash.

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# flop_farmOS — autonomous FLOP Testnet wallet automation
+# Author & maintainer: @frianowzki
 # fundwatch.sh — the faucet cannot pay while its own wallet is empty.
 #
 # /limits reports faucet.status "low_balance" and funded false while its balance sits under the
@@ -12,7 +14,7 @@
 FLOP_DIR=${FLOP_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}
 FLOP_STATE=${FLOP_STATE:-$FLOP_DIR}
 set -uo pipefail
-cd "$(dirname "$0")"
+cd "$FLOP_DIR" || exit 1
 
 QUIET=0; CLAIM=0
 for a in "$@"; do
@@ -47,7 +49,7 @@ if [ "$PREV" != "$NOW" ] || [ "$QUIET" = "0" ]; then
 fi
 
 if [ "$CLAIM" = "1" ]; then
-  cd $FLOP_DIR 2>/dev/null || { echo "claimer directory missing"; exit 1; }
+  cd "$FLOP_DIR" 2>/dev/null || { echo "claimer directory missing"; exit 1; }
   timeout 600 node claim.mjs --config config.win2.json 2>&1 \
     | grep -E "granted|finalized|202 pending|daily cap|rate limited|refused" | tail -10
   # a funded window is short: once the main wallet has had its turn, take the two starters too

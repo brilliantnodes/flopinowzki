@@ -37,6 +37,7 @@ console.log(`${stamp()} farm: ${cfg.wallets.length} wallet(s), model ${modelLabe
 console.log(`${stamp()} farm: ${jobs.map((j) => j.name).join(' + ')} starting`)
 
 const children = new Set()
+let stopping = false
 const strikes = {}
 
 function start(j) {
@@ -47,6 +48,7 @@ function start(j) {
   p.on('error', (e) => console.log(`${stamp()} farm: ${j.name} failed to spawn — ${e.message}`))
   children.add(p)
   p.on('exit', (code) => {
+    if (stopping) return
     children.delete(p)
     // a worker that keeps dying (bad config, missing keystore) must slow down, not spin
     strikes[j.name] = code === 0 ? 0 : (strikes[j.name] || 0) + 1
@@ -55,12 +57,12 @@ function start(j) {
       // an eternal restart loop: the supervisor exits so systemd and the operator can see it
       console.log(`${stamp()} farm: ${j.name} failed ${strikes[j.name]} times — giving up, fix config.json`)
       killAll('SIGTERM')
-      setTimeout(() => { killAll('SIGKILL'); process.exit(1) }, 3000).unref()
+      setTimeout(() => { killAll('SIGKILL'); process.exit(1) }, 3000)
       return
     }
     const delay = Math.min(60 * Math.max(strikes[j.name], 1), 300)
     console.log(`${stamp()} farm: ${j.name} exited (${code}) — restarting in ${delay}s`)
-    setTimeout(() => start(j), delay * 1000).unref()
+    setTimeout(() => start(j), delay * 1000)
   })
   return p
 }
@@ -73,6 +75,7 @@ function killAll(signal) {
   }
 }
 const stop = () => {
+  stopping = true
   killAll('SIGTERM')
   setTimeout(() => { killAll('SIGKILL'); process.exit(0) }, 3000).unref()
 }

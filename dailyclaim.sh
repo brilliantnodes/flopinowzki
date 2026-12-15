@@ -1,47 +1,53 @@
 #!/usr/bin/env bash
+# flop_farmOS — autonomous FLOP Testnet wallet automation
+# Author & maintainer: @frianowzki
 # dailyclaim.sh — take the whole faucet allowance in one burst instead of dribbling.
 #
-# The faucet pays a refill of 10 FLOP per claim, and the refill is 2x what you spent since the
-# last grant, capped at 1000 FLOP per rolling 24 hours. So "1000 in one go" is not one claim:
-# it is ~100 claims back to back once the day's spend has been made. This loop does that in a
-# single window and stops the moment the faucet says the cap is reached.
+# What actually happens on a busy day: /limits reports queue.waiting in the hundreds, and every
+# claim is answered 503 "capacity full, this attempt was not forwarded" until a slot frees. That
+# is a queue, not a refusal - so the loop waits it out instead of giving up after a few tries.
+# It stops only on the daily cap, a drained faucet, an edge rate limit, or its own wall clock.
 #
-#   ./dailyclaim.sh            burst until capped or refused
+# Refills are 2x finalized gross compute-channel spend, minimum 10 FLOP, capped at 1000 FLOP per
+# account per rolling 24 h, so the burst is worth running only after the day's spend is done.
+#
+#   ./dailyclaim.sh            burst until capped, drained, or out of time
 #   ./dailyclaim.sh --quiet    same, print only the summary line
-# paths: everything lives next to this script unless FLOP_DIR / FLOP_STATE say otherwise
 FLOP_DIR=${FLOP_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}
 FLOP_STATE=${FLOP_STATE:-$FLOP_DIR}
 set -uo pipefail
-cd $FLOP_DIR || exit 1
+cd "$FLOP_DIR" || exit 1
 
 QUIET=0; [ "${1:-}" = "--quiet" ] && QUIET=1
+CFG=${FLOP_CONFIG:-config.json}
+KS=${FLOP_KEYSTORE:-wallets/my-wallet.json}
 LOG=$FLOP_STATE/logs/daily-claim.log
+mkdir -p "$FLOP_STATE/logs"
 GAP=35            # the faucet's own retry-after; faster provokes Cloudflare 1015
-MAX_TRIES=150     # 150 x 10 FLOP is well past the 1000/24h cap; the cap stops us first
-BEFORE=$(node bal.mjs $FLOP_STATE/wallet.json 2>/dev/null | tail -1)
+MAX_TRIES=200
+MAX_MIN=60        # a queue of hundreds needs patience, but not forever
+END=$(( $(date +%s) + MAX_MIN * 60 ))
 
+BEFORE=$(node "$FLOP_DIR/bal.mjs" "$KS" 2>/dev/null | tail -1)
 granted=0; tries=0; stop=""
-for i in $(seq 1 "$MAX_TRIES"); do
-  tries=$i
-  out=$(node claim.mjs --config config.win2.json --once 2>&1 | tail -1)
+
+while [ "$tries" -lt "$MAX_TRIES" ] && [ "$(date +%s)" -lt "$END" ]; do
+  tries=$((tries + 1))
+  out=$(node claim.mjs --config "$CFG" --once 2>&1 | tail -1)
   case "$out" in
-    *finalized*|*granted*)
-      granted=$((granted + 1))
-      ;;
-    *"daily cap"*|*"cap"*)
-      stop="cap reached"; break;;
-    *low_balance*|*faucet_busy*)
-      # a busy queue is transient; a low faucet is not. Give busy a few chances, then stop.
-      if [ "$i" -ge 6 ] && [ "$((i % 6))" = "0" ]; then stop="$out"; break; fi
-      ;;
-    *1015*|*"rate limited"*)
-      stop="edge rate limit"; break;;
+    *finalized*|*granted*) granted=$((granted + 1));;
+    *"daily cap"*|*"cap reached"*) stop="cap reached"; break;;
+    *low_balance*) stop="faucet drained"; break;;
+    *1015*|*"rate limited"*) stop="edge rate limit"; break;;
+    *) : ;;   # 503 busy / network wobble: stay in the queue
   esac
+  [ $((tries % 10)) = 0 ] && echo "  ... $tries attempts, $granted grant(s)" >&2
   sleep "$GAP"
 done
+[ -z "$stop" ] && stop="time horizon reached"
 
-AFTER=$(node bal.mjs $FLOP_STATE/wallet.json 2>/dev/null | tail -1)
-LINE="daily claim: $tries attempt(s), $granted grant(s), balance $BEFORE -> $AFTER FLOP${stop:+ — $stop}"
+AFTER=$(node "$FLOP_DIR/bal.mjs" "$KS" 2>/dev/null | tail -1)
+LINE="daily claim: $tries attempt(s), $granted grant(s), balance $BEFORE -> $AFTER FLOP - $stop"
 echo "$LINE" >> "$LOG"
-[ "$QUIET" = "1" ] && echo "$LINE" || echo "$LINE"
+echo "$LINE"
 exit 0

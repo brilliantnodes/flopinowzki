@@ -38,6 +38,14 @@ const flag = (name, def = undefined) => {
 }
 // state lives next to the script, never at an absolute path: a package that only works on
 // one machine is not a package. Override with FLOP_STATE if you want it elsewhere.
+// "1.25" -> 1250000000000000000n without ever touching a float
+const parseFlop = (s) => {
+  const str = String(s).trim()
+  if (!/^\d+(\.\d+)?$/.test(str)) throw new Error(`not a FLOP amount: ${str}`)
+  const [whole, frac = ''] = str.split('.')
+  return BigInt(whole) * 10n ** 18n + BigInt((frac + '0'.repeat(18)).slice(0, 18))
+}
+
 const HERE = dirname(fileURLToPath(import.meta.url))
 const STATE = process.env.FLOP_STATE || join(HERE, 'state')
 const keystore = flag('keystore', 'my-wallet.json')
@@ -70,10 +78,18 @@ if (DEBUG) {
   console.error('[debug] fetch logging on')
 }
 
-const redact = (o) => {
-  if (!o || typeof o !== 'object') return o
-  const c = { ...o }
-  for (const k of ['sessionSeed', 'seed', 'privateKey']) delete c[k]
+// the SDK calls sessionSeed "private recovery material ... never log the seed". A shallow copy
+// only hid it at the top level; anything nested in an intent or a result object leaked straight
+// into stdout and from there into the spend log.
+const SECRET_KEYS = new Set(['sessionSeed', 'seed', 'privateKey', 'secret', 'mnemonic'])
+const redact = (o, depth = 0) => {
+  if (depth > 6 || o === null || typeof o !== 'object') return o
+  if (Array.isArray(o)) return o.map((v) => redact(v, depth + 1))
+  const c = {}
+  for (const [k, v] of Object.entries(o)) {
+    if (SECRET_KEYS.has(k)) { c[k] = '[redacted]'; continue }
+    c[k] = redact(v, depth + 1)
+  }
   return c
 }
 const out = (o) => console.log(JSON.stringify(redact(o)))
@@ -142,7 +158,9 @@ async function main() {
         model,
         prompt,
         maxTokens,
-        maxFlop: BigInt(Math.round(escrow * 1e18)),
+        // escrow * 1e18 crosses Number.MAX_SAFE_INTEGER above 0.009, so the planck amount was
+        // silently wrong by thousands of wei; parse the decimal string instead
+        maxFlop: parseFlop(flag('escrow', '2')),
         maxDurationSeconds: durationSec,
         via,
         endpoint,
@@ -152,7 +170,11 @@ async function main() {
           ? {
               onPrepared: async (intent) => {
                 prepared = intent
-                writeFileSync(STATE + '/sdk-intent.json', JSON.stringify(intent, null, 2))
+                // one file per account: two wallets running at once used to overwrite each
+                // other's recovery intent, and 0644 left the seed readable by every user
+                mkdirSync(STATE, { recursive: true })
+                writeFileSync(join(STATE, `sdk-intent-${account.address}.json`),
+                  JSON.stringify(intent, null, 2), { mode: 0o600 })
               },
             }
           : {}),
@@ -163,6 +185,9 @@ async function main() {
       const timeoutSide = new Promise((resolve) => {
         raceTimer = setTimeout(() => resolve({ __timeout: true }), timeoutMs)
       })
+      // if the timeout wins, the losing run() promise may still reject after disconnect and
+      // Node would raise an unhandledRejection
+      run.catch(() => {})
       const result = await Promise.race([run, timeoutSide])
       if (raceTimer) clearTimeout(raceTimer)
       const after = (await api.query.system.account(account.address)).data.free.toBigInt()

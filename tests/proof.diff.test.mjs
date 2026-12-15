@@ -95,5 +95,13 @@ check('rejects a different miner',
 check('rejects a different model',
   (await mine.verifyInfoProof(good, { challenge, miner: account.address, model: 'qwen/qwen3-32b-fp8' })).ok === false)
 
+
+// the genesis hash is part of the signed message, so a proof minted on a fork must not verify
+const foreign = { ...good, genesis_hash: 'aa' * 32 }
+check('rejects a proof from another genesis',
+  (await mine.verifyInfoProof(foreign, { challenge, miner: account.address, model: 'qwen/qwen3-14b' })).ok === false)
+check('accepts the documented genesis',
+  (await mine.verifyInfoProof(good, { challenge, miner: account.address, model: 'qwen/qwen3-14b' })).ok === true)
+
 console.log(fails ? `\n${fails} FAILURE(S)` : '\nproof.mjs matches the SDK on every case')
 process.exit(fails ? 1 : 0)

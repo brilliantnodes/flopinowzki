@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# flop_farmOS — autonomous FLOP Testnet wallet automation
+# Author & maintainer: @frianowzki
 # cycle.sh — spend half, take the refill, spend the bigger half, repeat.
 #
 # The faucet pays a refill of 10 FLOP per claim when you have spent since the last grant, and
@@ -11,30 +13,33 @@
 FLOP_DIR=${FLOP_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}
 FLOP_STATE=${FLOP_STATE:-$FLOP_DIR}
 set -uo pipefail
-cd $FLOP_DIR || exit 1
+cd "$FLOP_DIR" || exit 1
+CFG=${FLOP_CONFIG:-config.json}
+KS=${FLOP_KEYSTORE:-wallets/my-wallet.json}
 
 CYCLES=${1:-3}
-KS=$FLOP_STATE/wallet.json
-ESCROW=$(python3 -c "import json;print(json.load(open('$FLOP_DIR/config.win2.json')).get('escrow',1))")
+
 
 balance() { node "$FLOP_DIR/bal.mjs" "$KS" 2>/dev/null | tail -1; }
 
 for c in $(seq 1 "$CYCLES"); do
   bal=$(balance)
-  escrow=$(python3 -c "import json;print(json.load(open('$FLOP_DIR/config.win2.json')).get('escrow',1))")
+  escrow=$(python3 -c "import json;print(json.load(open('$CFG')).get('escrow',1))" 2>/dev/null || echo 1)
+  # an unreadable balance makes awk fail silently and the round runs blind; check it first
+  case "$bal" in ''|*[!0-9.]*) echo "cannot read balance, stopping"; break;; esac
   echo "=== cycle $c/$CYCLES — balance $bal FLOP — escrow $escrow (setengah saldo) ==="
 
-  if awk "BEGIN{exit !($bal < $escrow + 2)}"; then
+  if ! awk "BEGIN{exit !($bal >= $escrow + 2)}"; then
     echo "balance too low for escrow $escrow — taking the refill instead"
   else
-    $FLOP_STATE/push.sh 1 "$escrow" 2>&1 | grep -vE "^refreshing" | sed 's/^/  /'
+    "$FLOP_DIR/push.sh" 1 "$escrow" 2>&1 | grep -vE "^refreshing" | sed 's/^/  /'
   fi
 
   echo "  -- refill --"
-  $FLOP_STATE/dailyclaim.sh --quiet 2>&1 | sed 's/^/  /'
+  "$FLOP_DIR/dailyclaim.sh" --quiet 2>&1 | sed 's/^/  /'
 
   # re-derive the escrow from the new balance before the next cycle
-  $FLOP_STATE/walletwatch.sh --quiet 2>&1 | sed 's/^/  /'
+  "$FLOP_DIR/walletwatch.sh" --quiet 2>&1 | sed 's/^/  /'
 
   now=$(balance)
   echo "=== cycle $c done — balance $now FLOP ==="

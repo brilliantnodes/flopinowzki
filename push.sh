@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# flop_farmOS — autonomous FLOP Testnet wallet automation
+# Author & maintainer: @frianowzki
 # push.sh — settlement rounds against miners that are actually finishing.
 #
 # Two rules learned the hard way, both from the network's own behaviour:
@@ -21,7 +23,8 @@ cd "$FLOP_DIR" || exit 1
 ROUNDS=${1:-3}
 CFG=${FLOP_CONFIG:-config.json}
 ESCROW=${2:-$(python3 -c "import json;print(json.load(open('$CFG')).get('escrow',1))" 2>/dev/null || echo 1)}
-KS=${FLOP_KEYSTORE:-my-wallet.json}
+KS=${FLOP_KEYSTORE:-wallets/my-wallet.json}
+PASSFILE=${FLOP_PASSFILE:-wallets/password.txt}
 COOLDOWN=$FLOP_STATE/miner-cooldown.json
 
 balance() { node "$FLOP_DIR/bal.mjs" "$KS" 2>/dev/null | tail -1; }
@@ -47,7 +50,7 @@ for i in $(seq 1 "$ROUNDS"); do
   miner=${pick%%|*}; rest=${pick#*|}; ep=${rest%%|*}; rest=${rest#*|}; model=${rest%%|*}; floor=${rest##*|}
 
   echo "round $i/$ROUNDS - $ep (floor $floor) - balance $bal FLOP - escrow $ESCROW"
-  out=$(FLOP_KEY_PASSWORD="${FLOP_KEY_PASSWORD:-$(cat "$FLOP_STATE/.keypass" 2>/dev/null)}" \
+  out=$(FLOP_KEY_PASSWORD="${FLOP_KEY_PASSWORD:-$(cat "${FLOP_PASSFILE:-wallets/password.txt}" 2>/dev/null)}" \
         timeout 640 node session.mjs --keystore "$KS" \
         --miner "$miner" --endpoint "$ep" --model "$model" \
         --escrow "$ESCROW" --max-tokens 512 --timeout 600 --duration 900 --fee-ceiling 86 2>&1 \

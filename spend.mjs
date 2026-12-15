@@ -33,6 +33,7 @@ const MODEL_CFG = Array.isArray(cfg.models) && cfg.models.length
 const AUTO = MODEL_CFG.length === 1 && /^auto$/i.test(String(MODEL_CFG[0]))
 const MODEL_RANK = cfg.modelRank || ['32b', '14b', '8b', '4b']
 const ESCROW = Number(cfg.escrow || 10)
+const FEE_CEILING = Number(cfg.feeCeiling || 100)
 const ESCROW_MAX = Number(cfg.escrowMax || 10)
 const TOKENS = Number(cfg.tokens || 1024)
 const TIMEOUT = Number(cfg.sessionTimeout || 1800)
@@ -186,7 +187,7 @@ async function tryModel(w, model, usable, fails) {
     const r = await run(process.execPath, [join(HERE, 'session.mjs'),
       '--keystore', w.keystore, '--miner', m.miner, '--endpoint', m.endpoint,
       '--model', m.model || model, '--escrow', String(escrow), '--max-tokens', String(TOKENS),
-      '--fee-ceiling', '1000', '--duration', String(Math.max(1200, TIMEOUT + 120)), '--timeout', String(TIMEOUT),
+      '--fee-ceiling', String(FEE_CEILING), '--duration', String(Math.max(1200, TIMEOUT + 120)), '--timeout', String(TIMEOUT),
       '--via', 'force', '--rpc', RPC, '--prompt', prompt,
     ], { FLOP_KEY_PASSWORD: password(w) }, (TIMEOUT + 300) * 1000, (line) => {
       if (/settle|channel|error|timeout/i.test(line)) log(w, 'spend', '  ' + line.trim().slice(0, 200))
@@ -242,7 +243,7 @@ const addresses = new Map()
 async function freeFlop(addr) {
   // two wallets asking at the same time used to open two connections, one of them leaked
   if (!api) {
-    if (!apiPromise) apiPromise = connect(RPC)
+    if (!apiPromise) apiPromise = connect(RPC).catch((e) => { apiPromise = null; throw e })
     api = await apiPromise
   }
   const a = await api.query.system.account(addr)
@@ -270,7 +271,7 @@ do {
       // set "requireBalance": false only when something outside this script funds the wallet
       if (cfg.requireBalance !== false) {
         const free = await freeFlop(await addressOf(w))
-        if (free < ESCROW + 2) { log(w, 'spend', `skip: only ${free.toFixed(2)} FLOP free, need ${(ESCROW + 2).toFixed(2)}`); continue }
+        if (free < ESCROW_MAX + 2) { log(w, 'spend', `skip: only ${free.toFixed(2)} FLOP free, need ${(ESCROW_MAX + 2).toFixed(2)}`); continue }
       }
       await spendOne(w)
     } finally {
@@ -280,3 +281,7 @@ do {
   if (rounds && n >= rounds) break
   await sleep(PAUSE * 1000)
 } while (true)
+
+// freeFlop() opened a long-lived ApiPromise; without this the socket keeps Node alive and
+// `spend.mjs --rounds N` hangs forever after finishing its work
+if (apiPromise) { try { const api = await apiPromise; await api.disconnect() } catch {} }

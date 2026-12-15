@@ -109,8 +109,12 @@ async function main() {
   if (!mult) { try { const q = await api.query.transactionPayment.nextFeeMultiplier(); mult = Number(q.toString()) / 1e18 } catch {} }
   const feeEst = BASE_OPEN_FLOP * (mult || 1)
 
-  const ids = CHANNEL ? [CHANNEL] : (ALL ? (await openChannels()).map(c => c.channelId) : [])
-  if (!ids.length) { out({ ok: false, code: 'ARGS', message: 'need --channel or --all' }); process.exit(2) }
+  if (!CHANNEL && !ALL) {
+    out({ ok: false, code: 'ARGS', message: 'need --channel or --all' }); process.exit(2)
+  }
+  const ids = CHANNEL ? [CHANNEL] : (await openChannels()).map((c) => c.channelId)
+  // a healthy wallet has nothing to close: exit 0 so the caller does not log a false error
+  if (!ids.length) { out({ ok: true, closed: 0, message: 'no open channel' }); process.exit(0) }
 
   for (const id of ids) {
     const raw = await api.query.computeChannel.channels(id)
@@ -130,12 +134,15 @@ async function main() {
     // the channel keeps its deadline inside sla:{"maxDuration":…}; reading the top level only
     // meant blocksLeft was always negative and every run queued a transaction the chain rejected
     const maxDuration = Number(j.sla?.maxDuration ?? j.maxDuration ?? j.max_duration ?? 0)
-    const blocksLeft = openedAt ? openedAt + maxDuration - head : null
-    const escrowFlop = Number(BigInt(j.escrow) / 10n ** 12n) / 1e6
+    // only the open state is timed by openedAt + maxDuration. pendingAck answers to an ack
+    // deadline and settling to a challenge window, so for those the chain decides and a
+    // premature call simply comes back as a dispatch error we already map honestly.
+    const blocksLeft = state === 'open' && openedAt ? openedAt + maxDuration - head : null
+    const escrowFlop = Number(BigInt(j.escrow ?? 0) / 10n ** 12n) / 1e6
     // a deadline that has not passed cannot be timed out; checking this first keeps the output
     // honest (NOT_DUE instead of a fee verdict about a channel nobody may touch yet)
     if (blocksLeft === null && !ANYWAY) {
-      out({ ok: false, channel: id, state, call, escrowFlop: Number(BigInt(j.escrow) / 10n ** 12n) / 1e6,
+      out({ ok: false, channel: id, state, call, escrowFlop: Number(BigInt(j.escrow ?? 0) / 10n ** 12n) / 1e6,
             code: 'NO_DEADLINE', message: 'deadline fields missing — refusing to send blind' })
       continue
     }
@@ -158,8 +165,16 @@ async function main() {
     for (let attempt = 1; attempt <= 2; attempt++) {
       const tx = api.tx.computeChannel[call](id)
       res = await new Promise((resolve) => {
-        const timer = setTimeout(() => resolve({ code: 'WAIT_TIMEOUT', message: 'no inclusion within 45s' }), 45000)
-        const finish = (v) => { clearTimeout(timer); resolve(v) }
+        let settled = false
+        let unsub = null
+        const timer = setTimeout(() => finish({ code: 'WAIT_TIMEOUT', message: 'no inclusion within 45s' }), 45000)
+        const finish = (v) => {
+          if (settled) return
+          settled = true
+          clearTimeout(timer)
+          if (typeof unsub === 'function') { try { unsub() } catch {} }
+          resolve(v)
+        }
         const send = sdkSignAndSend(tx, account, ({ status, dispatchError, txHash }) => {
           if (dispatchError) {
             let msg = dispatchError.toString()
@@ -175,11 +190,15 @@ async function main() {
             finish({ code: 'TX_REJECTED', message: String(status.type) })
           }
         })
-        // the signer resolves to an unsubscribe function; dropping it leaked a subscription
-        // for every attempt of every channel in the sweep
+        // signAndSend resolves to an unsubscribe function as soon as the extrinsic is handed to
+        // the node - calling it there killed the subscription before inBlock/finalized could
+        // ever arrive, so every reclaim waited out the 45 s timer on a transaction that had
+        // already succeeded. Hold it and unsubscribe from finish().
         if (send && typeof send.then === 'function') {
-          send.then((u) => { if (typeof u === 'function') { try { u() } catch {} } })
-              .catch((err) => finish({ code: 'TX_FAILED', message: String(err?.message || err).slice(0, 200) }))
+          send.then((u) => {
+            if (typeof u !== 'function') return
+            if (settled) { try { u() } catch {} } else { unsub = u }
+          }).catch((err) => finish({ code: 'TX_FAILED', message: String(err?.message || err).slice(0, 200) }))
         }
       })
       // "Transaction is outdated" is a stale nonce: usually another process signed with the
