@@ -196,11 +196,19 @@ async function claimOnce(w) {
     log(w, 'claim', `${r.status} ${why}${next ? ' — next ' + next : ''} — waiting ${Math.round(waitMs / 1000)}s`)
     return { r: 'pause', wait: waitMs }
   }
+  // Cloudflare 1015 means "you are being rate limited": the block lasts longer the more often it
+  // is provoked, so back off in minutes and say so plainly
+  const cf1015 = /error-1015|rate limited/i.test(text)
+  if (cf1015) {
+    const wait = 600e3
+    log(w, 'claim', `${r.status} rate limited by the edge (Cloudflare 1015) — waiting ${wait / 1000}s`)
+    return { r: 'pause', wait }
+  }
   // any other 403/429 is a refusal we do not recognise: retry soon, not in half an hour, and show
   // the body so the reason is visible instead of a generic "refused"
   if (r.status === 403 || r.status === 429) {
-    const body = (j.reason || j.error || text || '').toString()
-      .replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120)
+    const body = (j.reason || j.error || j.title || text || '').toString()
+      .replace(/<[^>]*>/g, ' ').replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim().slice(0, 90)
     log(w, 'claim', `${r.status} refused (${body}) — retrying in 60s`)
     return { r: 'pause', wait: 60e3 }
   }
