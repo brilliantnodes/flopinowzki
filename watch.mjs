@@ -23,6 +23,7 @@ const KS = process.env.FLOP_KEYSTORE || '$FLOP_STATE/wallet.json'
 const LOG = join(STATE, 'logs', 'win2-claim.log')
 const SEEN = join(STATE, 'tg', 'seen.json')
 const TICK_MS = Number(process.env.FLOP_WATCH_SECONDS || 20) * 1000
+const LABEL = process.env.FLOP_LABEL || 'FLOP farm'
 const WIB_MS = 7 * 3600 * 1000
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
@@ -85,7 +86,7 @@ for (;;) {
       const gain = vou - seen.voucher
       const bal = await balance()
       if (bal !== null) seen.balance = bal
-      await notify(`✅ <b>Escrow settled</b>\n+${fx(gain)} vouchers → <b>${fx(vou)}</b>\nbalance ${bal === null ? '?' : fx(bal)} FLOP\n🕒 ${wib()}`)
+      await notify(`<b>${LABEL}</b>\n✅ <b>Escrow settled</b>\n+${fx(gain)} vouchers → <b>${fx(vou)}</b>\nbalance ${bal === null ? '?' : fx(bal)} FLOP\n🕒 ${wib()}`)
       log(`settle +${fx(gain)} -> ${fx(vou)}`)
       seen.voucher = vou
       save()
@@ -104,7 +105,7 @@ for (;;) {
         if (bal !== null) seen.balance = bal
         const today = new Date().toISOString().slice(0, 10)
         const count = read(LOG).split('\n').filter((l) => l.startsWith(today) && l.includes('finalized')).length
-        await notify(`💰 <b>Faucet grant #${count}</b>\nbalance <b>${bal === null ? '?' : fx(bal)}</b> FLOP\ntx <code>${tx.slice(0, 14)}…</code>\n🕒 ${wib()}`)
+        await notify(`<b>${LABEL}</b>\n💰 <b>Faucet grant #${count}</b>\nbalance <b>${bal === null ? '?' : fx(bal)}</b> FLOP\ntx <code>${tx.slice(0, 14)}…</code>\n🕒 ${wib()}`)
         log(`grant #${count} ${tx.slice(0, 12)}`)
       }
       seen.lastLine = last
@@ -118,7 +119,7 @@ for (;;) {
       const bal = await balance()
       if (bal !== null && seen.balance !== null && bal > seen.balance + 3) {
         const back = bal - seen.balance
-        await notify(`↩️ <b>Escrow returned</b>\n+${fx(back)} FLOP → balance <b>${fx(bal)}</b>\n🕒 ${wib()}`)
+        await notify(`<b>${LABEL}</b>\n↩️ <b>Escrow returned</b>\n+${fx(back)} FLOP → balance <b>${fx(bal)}</b>\n🕒 ${wib()}`)
         log(`escrow back +${fx(back)}`)
       }
       if (bal !== null) { seen.balance = bal; save() }

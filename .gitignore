@@ -20,3 +20,4 @@ miner-cooldown.json
 .fundwatch.state
 *.tmp
 daily-budget.json
+boxes.json

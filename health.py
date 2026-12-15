@@ -26,6 +26,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 3000
@@ -39,6 +40,7 @@ SEEN = os.path.join(WORK, "tg", "seen.json")
 BUDGET = os.path.join(WORK, "daily-budget.json")
 CLAIM_LOG = os.path.join(WORK, "logs", "win2-claim.log")
 LIMITS = "https://faucet.flop.network/limits"
+BOXES = os.path.join(WORK, "boxes.json")
 
 PAGE = """<!doctype html>
 <html lang="en"><head>
@@ -99,7 +101,69 @@ load(); setInterval(load, 15000);
 </script></body></html>
 """
 
+
+PAGE_ALL = """<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>FLOP farm - wake all</title>
+<style>
+ :root{color-scheme:dark;--bg:#0b0d10;--card:#11151b;--line:#222831;--ink:#e8eaed;--dim:#9aa4b2;--ok:#22c55e;--bad:#ef4444;--warn:#f59e0b}
+ *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+ body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:var(--bg);
+      color:var(--ink);font:16px/1.5 -apple-system,system-ui,sans-serif;touch-action:manipulation}
+ .card{width:min(94vw,460px);padding:22px 20px;border:1px solid var(--line);border-radius:18px;background:var(--card)}
+ h1{margin:0 0 4px;font-size:19px}
+ .sub{margin:0 0 16px;color:var(--dim);font-size:13px}
+ .box{display:flex;align-items:center;justify-content:space-between;padding:12px 0;border-bottom:1px solid #1a2029}
+ .box:last-of-type{border-bottom:0}
+ .nm{font-weight:600}
+ .st{font-size:13px;color:var(--dim)}
+ .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--warn);margin-right:8px}
+ .dot.ok{background:var(--ok)} .dot.bad{background:var(--bad)}
+ .bar{display:flex;gap:8px;margin-top:16px}
+ button,a.btn{flex:1;padding:13px 10px;border-radius:12px;border:0;font-weight:600;font-size:14px;
+   text-align:center;text-decoration:none;cursor:pointer}
+ .primary{background:#2563eb;color:#fff} .ghost{background:#1a2029;color:#cbd5e1;border:1px solid #2a3340}
+ small{display:block;margin-top:14px;color:#5f6b7a;font-size:12px;text-align:center;line-height:1.45}
+</style></head>
+<body><div class="card">
+ <h1>Wake all boxes</h1>
+ <p class="sub" id="sum">poking every box...</p>
+ <div id="list"></div>
+ <div class="bar">
+   <button class="primary" onclick="load()">Wake all</button>
+   <a class="btn ghost" href="https://t.me/flopinowzki_bot">Open bot</a>
+ </div>
+ <small>Each box answers its own port; a paused sandbox resumes on the request.<br>Add this page to your home screen for one tap.</small>
+</div>
+<script>
+async function load(){
+  const sum=document.getElementById('sum'), list=document.getElementById('list');
+  sum.textContent='poking every box...';
+  try{
+    const j = await (await fetch('/api/wake-all',{cache:'no-store'})).json();
+    const okc = j.boxes.filter(b=>b.ok).length;
+    sum.textContent = okc + '/' + j.boxes.length + ' awake · ' + j.at + ' UTC';
+    list.innerHTML = j.boxes.map(b=>`
+      <div class="box"><div><div class="nm"><span class="dot ${b.ok?'ok':'bad'}"></span>${b.name}</div>
+      <div class="st">${b.ok? 'up in '+b.ms+' ms' : (b.detail||'no answer')}</div></div>
+      <div class="st">${b.ok?'✅':'⏳'}</div></div>`).join('');
+  }catch(e){ sum.textContent='cannot reach this box'; }
+}
+load();
+</script></body></html>
+"""
+
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+
+def wib_clock():
+    """Current WIB wall clock, because every other surface this user reads is in WIB."""
+    try:
+        return time.strftime("%d %b %H:%M WIB", time.localtime(time.time() + 7 * 3600 - (0 if time.daylight == 0 else 0)))
+    except Exception:
+        return time.strftime("%H:%M UTC", time.gmtime())
 
 
 def wib(stamp):
@@ -157,6 +221,39 @@ def status_snapshot():
         pass
     return snap
 
+
+
+def load_boxes():
+    """Every farm box, main one first. A box that is paused still wakes on a request."""
+    try:
+        with open(BOXES, "r", encoding="utf-8") as fh:
+            boxes = json.load(fh)
+        if isinstance(boxes, list) and boxes:
+            return boxes
+    except (OSError, ValueError):
+        pass
+    return [{"name": "main", "url": os.environ.get("FLOP_SELF_URL", "http://127.0.0.1:3000")}]
+
+
+def ping_box(box):
+    """One GET /healthz: short, and it is what actually resumes a sleeping sandbox."""
+    url = str(box.get("url", "")).rstrip("/")
+    started = time.time()
+    try:
+        with urllib.request.urlopen(url + "/healthz", timeout=25) as resp:
+            ok = resp.status == 200
+            body = resp.read(40).decode("utf-8", "replace").strip()
+    except Exception as exc:
+        return {"name": box.get("name", "?"), "url": url, "ok": False,
+                "ms": int((time.time() - started) * 1000), "detail": str(exc)[:60]}
+    return {"name": box.get("name", "?"), "url": url, "ok": ok,
+            "ms": int((time.time() - started) * 1000), "detail": body}
+
+
+def wake_all():
+    boxes = load_boxes()
+    with ThreadPoolExecutor(max_workers=len(boxes)) as pool:
+        return list(pool.map(ping_box, boxes))
 
 def load_token():
     try:
@@ -254,6 +351,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = self.path.split("?", 1)[0].rstrip("/") or "/"
+        if path == "/api/wake-all":
+            self._json(200, {"boxes": wake_all(), "at": wib_clock()})
+            return
+        if path == "/wake-all":
+            self._send(200, PAGE_ALL.encode(), "text/html; charset=utf-8")
+            return
         if path == "/api/status":
             self._json(200, status_snapshot())
             return

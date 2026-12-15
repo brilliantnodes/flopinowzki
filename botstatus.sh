@@ -56,7 +56,7 @@ try:
   print(f\"{f.get('status')} · {q.get('waiting','?')} waiting\")
 except Exception: print('unreadable')" 2>/dev/null || echo "unreadable")
 
-card=$(printf '<b>FLOP farm</b>\n\n💰 Balance   : <b>%s</b> FLOP\n🎟 Vouchers  : <b>%s</b>\n📊 Today     : %s/500 FLOP spent · %s grants (max 3/24h)\n⏳ Orders    : %s pending · %s miners cooling\n🚰 Faucet    : %s\n🕒 Last claim: %s' \
+card=$(printf '<b>${FLOP_LABEL:-FLOP farm}</b>\n\n💰 Balance   : <b>%s</b> FLOP\n🎟 Vouchers  : <b>%s</b>\n📊 Today     : %s/500 FLOP spent · %s grants (max 3/24h)\n⏳ Orders    : %s pending · %s miners cooling\n🚰 Faucet    : %s\n🕒 Last claim: %s' \
   "$bal" "$vou" "$spent" "$grants" "$pending" "$cool" "$faucet" "$last")
 
 if [ "${1:-}" = "--dry-run" ]; then
