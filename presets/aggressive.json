@@ -1,0 +1,43 @@
+{
+  "name": "aggressive",
+  "label": "Biggest escrow per round, for wallets that can afford failures",
+  "why": "Halves the number of rounds needed to spend the day's 500. Each round risks a larger open fee when a miner does not settle, so this only makes sense above roughly 200 FLOP.",
+  "config": {
+    "rpc": "wss://testnet.flop.network",
+    "faucet": "https://faucet.flop.network",
+    "models": [
+      "auto"
+    ],
+    "modelRank": [
+      "32b",
+      "14b",
+      "8b",
+      "4b"
+    ],
+    "escrow": 40,
+    "escrowMax": 120,
+    "tokens": 1024,
+    "sessionTimeout": 1200,
+    "pauseSeconds": 20,
+    "maxTriesPerRound": 2,
+    "reclaimSeconds": 300,
+    "claimMinHours": 0,
+    "shards": 1,
+    "shard": 0,
+    "wallets": [
+      {
+        "name": "wallet",
+        "keystore": "wallets/my-wallet.json",
+        "passfile": "wallets/password.txt",
+        "proxy": ""
+      }
+    ],
+    "genesis": "0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800",
+    "voucherAsset": ""
+  },
+  "env": {
+    "FLOP_DAILY_SPEND_TARGET": "500",
+    "FLOP_MAX_ESCROW": "120",
+    "FLOP_VOUCHER_GRACE_MIN": "15"
+  }
+}

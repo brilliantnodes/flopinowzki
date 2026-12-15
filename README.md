@@ -419,6 +419,7 @@ cooldown          none — spend and the cap are what bind
 | `deploy.sh` | copies release files beside the target and renames them in, so a running script is never truncated |
 | `harvest.sh` | small-escrow loop: spend the minimum, take the 10 FLOP floor, repeat |
 | `ladder.sh` | staged climb: cross the 5 FLOP threshold, then grow the spend until the cap |
+| `presets/` | four named configurations: conservative, balanced, aggressive, claim-only |
 | `step.sh` | one rung per invocation, so a scheduler drives it and a failure costs one tick |
 | `cycle.sh` | spend half the balance, take the refill, repeat |
 | `journal.mjs` | records a round whose settlement could not be confirmed, for later reconciliation |

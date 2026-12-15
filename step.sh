@@ -1,18 +1,22 @@
 #!/usr/bin/env bash
 # flop_farmOS — autonomous FLOP Testnet wallet automation
 # Author & maintainer: @frianowzki
-# step.sh — one careful step: one session at the ladder rung the balance allows, then one claim.
+# step.sh — one budgeted step: spend toward the day's target, then claim.
 #
-# A long-running ladder dies with the RPC: one dropped socket at minute 40 takes the whole run
-# with it. This does a single step and exits, so it can be driven by a scheduler and a failure
-# costs one tick instead of an afternoon.
+# The three numbers that shape this script:
+#   * a refill pays 2x the spend since the last grant;
+#   * the account cap is 1000 FLOP per rolling 24 h - a total, not per grant;
+#   * the edge forwards at most three grants per IP per day.
 #
-# The rung is derived from the balance (balance/10, kept between 1 and 64): below 5 FLOP of
-# spend the refill is the flat 10 FLOP minimum, so there is nothing to gain from tiny rungs,
-# and past 5 the payout doubles with the spend.
+# So a day worth 1000 FLOP of refill is a day that spent 500. Spending more than that wastes
+# spend (no extra refill), spending less leaves allowance on the table. The budget below targets
+# the 500, splits it across at most three claims, and stops when either limit is reached.
 #
-#   ./step.sh            do one rung and one claim
-#   ./step.sh 16         force a specific escrow
+# A long-running ladder dies with the RPC, so this does ONE step and exits: a scheduler drives it
+# and a failure costs one tick instead of an afternoon.
+#
+#   ./step.sh            take one budgeted step
+#   ./step.sh 40         force an escrow of 40 FLOP
 FLOP_DIR=${FLOP_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}
 FLOP_STATE=${FLOP_STATE:-$FLOP_DIR}
 # exported so every child (journal, pick, bal, vouchers) agrees on one state directory
@@ -24,33 +28,83 @@ set -uo pipefail
 cd "$FLOP_DIR" || exit 1
 
 CLAIM_MIN=${FLOP_CLAIM_MINUTES:-4}
-bal=$("$FLOP_DIR/balcached.sh" "$KS" 2>/dev/null | tail -1)
+TARGET_SPEND=${FLOP_DAILY_SPEND_TARGET:-500}
+MAX_GRANTS=${FLOP_GRANTS_PER_DAY:-3}
+MIN_ESCROW=${FLOP_MIN_ESCROW:-5}
+MAX_ESCROW=${FLOP_MAX_ESCROW:-80}
+BUDGET=$FLOP_STATE/daily-budget.json
+TODAY=$(date -u +%Y-%m-%d)
+
+fresh() { "$FLOP_DIR/balcached.sh" --fresh "$KS" 2>/dev/null | tail -1; }
+
+# budget: reset on a new UTC day, otherwise carry today's spend and grant count forward
+read -r spent grants <<<"$(node -e '
+const fs = require("fs")
+const f = process.argv[1], today = process.argv[2]
+let b = { date: today, spent: 0, grants: 0 }
+try { const j = JSON.parse(fs.readFileSync(f, "utf8")); if (j && j.date === today) b = j } catch {}
+console.log(`${b.spent || 0} ${b.grants || 0}`)
+' "$BUDGET" "$TODAY" 2>/dev/null || echo "0 0")"
+case "$spent" in ''|*[!0-9.]*) spent=0;; esac
+case "$grants" in ''|*[!0-9]*) grants=0;; esac
+
+save_budget() {
+  node -e '
+const fs = require("fs")
+const [f, today, spent, grants] = process.argv.slice(1)
+fs.writeFileSync(f + ".tmp", JSON.stringify({ date: today, spent: Number(spent), grants: Number(grants) }, null, 1))
+fs.renameSync(f + ".tmp", f)
+' "$BUDGET" "$TODAY" "$spent" "$grants" 2>/dev/null || true
+}
+
+bal=$(fresh)
 case "$bal" in ''|*[!0-9.]*) echo "step: balance unavailable (RPC) - skipping this tick"; exit 0;; esac
+
+if [ "$grants" -ge "$MAX_GRANTS" ]; then
+  echo "step: $grants/$MAX_GRANTS grants used today - waiting for the next UTC day"
+  exit 0
+fi
+remaining=$(awk -v t="$TARGET_SPEND" -v s="$spent" 'BEGIN{r=t-s; if(r<0)r=0; printf "%.0f", r}')
+if [ "$remaining" -le 0 ]; then
+  echo "step: daily spend target ${TARGET_SPEND} FLOP reached (spent $spent) - claiming only"
+else
+  echo "step: spent $spent/$TARGET_SPEND today, $remaining left, balance $bal FLOP"
+fi
 
 if [ "${1:-}" != "" ]; then
   escrow=$1
 else
-  # the rung is a slice of the balance: /10 keeps rounds small, /2 spends half per grant,
-  # which is what the 3-grants-per-IP-per-day limit actually rewards
-  div=${FLOP_ESCROW_DIV:-10}
-  escrow=$(awk -v b="$bal" -v d="$div" 'BEGIN{e=int(b/d); if(e<1)e=1; if(e>64)e=64; print e}')
+  # half the balance per round, so 500 FLOP takes hours rather than days - but never more than
+  # what is left of the daily target, or the refill allowance is wasted
+  escrow=$(awk -v b="$bal" -v lo="$MIN_ESCROW" -v hi="$MAX_ESCROW" -v rem="$remaining" \
+    'BEGIN{e=int(b/2); if(e<lo)e=lo; if(e>hi)e=hi; if(rem>0 && e>rem)e=rem; if(e<1)e=1; print e}')
 fi
-
-say() { echo "$@"; }
 
 if awk "BEGIN{exit !($bal >= $escrow + 2)}"; then
   v0=$(node "$FLOP_DIR/vouchers.mjs" --config "$CFG" --total 2>/dev/null | tail -1)
-  out=$("$FLOP_DIR/push.sh" 1 "$escrow" 2>&1 | grep -vE "^refreshing")
+  "$FLOP_DIR/push.sh" 1 "$escrow" 2>&1 | grep -vE "^refreshing" | sed 's/^/  /'
   v1=$(node "$FLOP_DIR/vouchers.mjs" --config "$CFG" --total 2>/dev/null | tail -1)
-  case "$out" in *"settled"*) say "step: session settled at escrow $escrow (voucher $v0 -> $v1)";;
-                *) say "step: no settlement at escrow $escrow - miner parked";; esac
+  if [ -n "$v0" ] && [ -n "$v1" ] && [ "$v1" != "$v0" ]; then
+    spent=$(awk -v s="$spent" -v e="$escrow" 'BEGIN{printf "%.2f", s+e}')
+    echo "  voucher $v0 -> $v1 - spend counted: $spent/$TARGET_SPEND"
+  fi
+  # write the budget every round: a round can settle after the voucher read above (the mint
+  # finalises late), and an unwritten budget means the day's target is never tracked
+  save_budget
 else
-  say "step: balance $bal cannot fund escrow $escrow - claiming only"
+  echo "step: balance $bal cannot fund escrow $escrow - claiming only"
 fi
 
 before=$bal
-timeout $(( CLAIM_MIN * 60 )) node claim.mjs --config "$CFG" 2>&1 | grep -E "finalized|granted|daily cap|low_balance" | tail -2
-after=$("$FLOP_DIR/balcached.sh" "$KS" 2>/dev/null | tail -1)
+timeout $(( CLAIM_MIN * 60 )) node claim.mjs --config "$CFG" 2>&1 \
+  | grep -E "finalized|granted|daily cap|low_balance" | tail -2 | sed 's/^/  /'
+after=$(fresh)
 case "$after" in ''|*[!0-9.]*) after="?";; esac
-say "step: balance $before -> $after FLOP"
+# any rise in the balance during the claim window is a grant: the day's allowance is being used
+if [ -n "$before" ] && [ "$after" != "?" ] && awk "BEGIN{exit !($after > $before)}"; then
+  grants=$((grants + 1))
+  save_budget
+  echo "  grant $grants/$MAX_GRANTS today"
+fi
+echo "step: balance $before -> $after FLOP, spent $spent/$TARGET_SPEND, grants $grants/$MAX_GRANTS"
 exit 0

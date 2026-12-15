@@ -1,0 +1,43 @@
+{
+  "name": "conservative",
+  "label": "Smallest spend, cheapest proof that the loop works",
+  "why": "escrow 1 on the cheapest ready miner. A settled 1 FLOP session already meets the 0.425 FLOP rule, so every round qualifies for the 10 FLOP floor. Slow, but it will not drain a small balance.",
+  "config": {
+    "rpc": "wss://testnet.flop.network",
+    "faucet": "https://faucet.flop.network",
+    "models": [
+      "auto"
+    ],
+    "modelRank": [
+      "32b",
+      "14b",
+      "8b",
+      "4b"
+    ],
+    "escrow": 1,
+    "escrowMax": 2,
+    "tokens": 512,
+    "sessionTimeout": 900,
+    "pauseSeconds": 60,
+    "maxTriesPerRound": 2,
+    "reclaimSeconds": 300,
+    "claimMinHours": 0,
+    "shards": 1,
+    "shard": 0,
+    "wallets": [
+      {
+        "name": "wallet",
+        "keystore": "wallets/my-wallet.json",
+        "passfile": "wallets/password.txt",
+        "proxy": ""
+      }
+    ],
+    "genesis": "0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800",
+    "voucherAsset": ""
+  },
+  "env": {
+    "FLOP_DAILY_SPEND_TARGET": "40",
+    "FLOP_MAX_ESCROW": "8",
+    "FLOP_VOUCHER_GRACE_MIN": "10"
+  }
+}

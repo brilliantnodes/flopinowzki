@@ -1,0 +1,43 @@
+{
+  "name": "balanced",
+  "label": "Default: spend toward 500 FLOP a day, half the balance per round",
+  "why": "The refill pays 2x the spend, and the account cap is 1000 FLOP per rolling 24 h. 500 of spend is what fills that allowance exactly; spending more only wastes spend.",
+  "config": {
+    "rpc": "wss://testnet.flop.network",
+    "faucet": "https://faucet.flop.network",
+    "models": [
+      "auto"
+    ],
+    "modelRank": [
+      "32b",
+      "14b",
+      "8b",
+      "4b"
+    ],
+    "escrow": 10,
+    "escrowMax": 80,
+    "tokens": 1024,
+    "sessionTimeout": 1200,
+    "pauseSeconds": 30,
+    "maxTriesPerRound": 3,
+    "reclaimSeconds": 300,
+    "claimMinHours": 0,
+    "shards": 1,
+    "shard": 0,
+    "wallets": [
+      {
+        "name": "wallet",
+        "keystore": "wallets/my-wallet.json",
+        "passfile": "wallets/password.txt",
+        "proxy": ""
+      }
+    ],
+    "genesis": "0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800",
+    "voucherAsset": ""
+  },
+  "env": {
+    "FLOP_DAILY_SPEND_TARGET": "500",
+    "FLOP_MAX_ESCROW": "80",
+    "FLOP_VOUCHER_GRACE_MIN": "10"
+  }
+}

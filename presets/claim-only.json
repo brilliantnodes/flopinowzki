@@ -1,0 +1,44 @@
+{
+  "name": "claim-only",
+  "label": "No spending at all: claim what the past spend already earned",
+  "why": "Useful after a heavy day, or while a channel is still locked. With requireBalance false the wallet is never asked to open a session.",
+  "config": {
+    "rpc": "wss://testnet.flop.network",
+    "faucet": "https://faucet.flop.network",
+    "models": [
+      "auto"
+    ],
+    "modelRank": [
+      "32b",
+      "14b",
+      "8b",
+      "4b"
+    ],
+    "escrow": 1,
+    "escrowMax": 1,
+    "tokens": 256,
+    "sessionTimeout": 600,
+    "pauseSeconds": 120,
+    "maxTriesPerRound": 1,
+    "reclaimSeconds": 300,
+    "claimMinHours": 0,
+    "shards": 1,
+    "shard": 0,
+    "wallets": [
+      {
+        "name": "wallet",
+        "keystore": "wallets/my-wallet.json",
+        "passfile": "wallets/password.txt",
+        "proxy": ""
+      }
+    ],
+    "genesis": "0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800",
+    "voucherAsset": "",
+    "requireBalance": false
+  },
+  "env": {
+    "FLOP_DAILY_SPEND_TARGET": "0",
+    "FLOP_MAX_ESCROW": "1",
+    "FLOP_VOUCHER_GRACE_MIN": "5"
+  }
+}
