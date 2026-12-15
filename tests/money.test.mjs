@@ -159,6 +159,7 @@ const faucet = createServer(async (req, res) => {
       return res.writeHead(429, { 'content-type': 'text/html' })
         .end('<!DOCTYPE html><html><head><title>Attention Required! | Cloudflare</title></head><body>blocked</body></html>')
     }
+    if (mode === 'ipbudget') return json(429, { success: false, reason: 'ip_daily_budget', error: 'per-IP daily budget exhausted' })
     if (mode === 'refuse429') return json(429, { success: false, reason: 'edge_refused', error: 'this edge refuses the request' })
     if (mode === 'ok') return json(202, { status: 'pending', receipt: 'r1' })
     return json(500, {})
@@ -217,6 +218,16 @@ mode = 'capSoon'
 const c6 = await run(process.execPath, [join(dir, 'claim.mjs'), '--config', join(dir, 'config.claim.json'), '--once'], { cwd: dir })
 check('claim: a cap answer that names a time waits for that time, not 30 minutes',
   /waiting ([0-9]|[1-9][0-9])s/.test(c6.out), c6.out.split('\n').filter(Boolean).slice(-1)[0])
+
+mode = 'ipbudget'
+const c8 = await run(process.execPath, [join(dir, 'claim.mjs'), '--config', join(dir, 'config.claim.json'), '--once'], { cwd: dir })
+check('claim: the per-IP daily budget is a cap, not a busy edge',
+  /daily cap/.test(c8.out) && /waiting 1800s/.test(c8.out), c8.out.split('\n').filter(Boolean).slice(-1)[0])
+
+mode = 'html429'
+const c9 = await run(process.execPath, [join(dir, 'claim.mjs'), '--config', join(dir, 'config.claim.json'), '--once'], { cwd: dir })
+check('claim: an HTML block page is a 5-minute backoff, not a parse error',
+  /blocked by an edge\/WAF/.test(c9.out) && /waiting 300s/.test(c9.out), c9.out.split('\n').filter(Boolean).slice(-1)[0])
 
 // ---------- 5. reclaim: a closed channel is reported, rpc is forwarded ----------
 writeFileSync(join(dir, 'reclaim_extra.mjs'),
