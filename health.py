@@ -234,6 +234,25 @@ def status_snapshot():
 
 
 
+
+def box_state():
+    """Liveness and service state for one box: what the bot needs to say idle or live."""
+    state = {"label": box_label(), "uptime_s": None, "services": {}, "at": wib_clock()}
+    try:
+        with open("/proc/uptime", "r", encoding="utf-8") as fh:
+            state["uptime_s"] = int(float(fh.read().split()[0]))
+    except (OSError, ValueError):
+        pass
+    for unit in ("flop-watch", "flop-step.timer", "flop-card.timer", "keepawake-health"):
+        try:
+            done = subprocess.run(["systemctl", "is-active", unit], capture_output=True,
+                                  text=True, timeout=5)
+            state["services"][unit] = done.stdout.strip() or "unknown"
+        except (OSError, subprocess.SubprocessError):
+            state["services"][unit] = "unknown"
+    return state
+
+
 def load_boxes():
     """Every farm box, main one first. A box that is paused still wakes on a request."""
     try:
@@ -502,6 +521,19 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/wake-all":
             self._send(200, PAGE_ALL.replace("__BOT_URL__", BOT_URL).encode(), "text/html; charset=utf-8")
+            return
+        if path == "/api/box":
+            if VIEW_TOKEN:
+                got = self.headers.get("X-Farm-Token", "")
+                q0 = self.path.split("?", 1)[1] if "?" in self.path else ""
+                for pair in q0.split("&"):
+                    k, _, v = pair.partition("=")
+                    if k == "t":
+                        got = v
+                if not got or not hmac.compare_digest(got, VIEW_TOKEN):
+                    self._json(403, {"error": "forbidden"})
+                    return
+            self._json(200, box_state())
             return
         if path == "/api/view":
             # read-only, but it exposes balances and ?action=expired runs a reclaim of up to 170 s:

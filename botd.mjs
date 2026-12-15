@@ -104,7 +104,8 @@ const KEYBOARD = (idx = 0) => ({
     [{ text: '💰 Balance', callback_data: `a:bal:${idx}` }, { text: '🎟 Vouchers', callback_data: `a:vou:${idx}` }],
     [{ text: '🚰 Faucet', callback_data: `a:faucet:${idx}` }, { text: '⛏ Miners', callback_data: `a:miners:${idx}` }],
     [{ text: '✅ Settled', callback_data: `a:settled:${idx}` }, { text: '⏳ Expired', callback_data: `a:expired:${idx}` }],
-    [{ text: '📊 Full status', callback_data: `a:status:${idx}` }, { text: '🔁 Refresh', callback_data: `a:home:${idx}` }],
+    [{ text: '📊 Full status', callback_data: `a:status:${idx}` }, { text: '🖥 Boxes', callback_data: `a:boxes:${idx}` }],
+    [{ text: '🔁 Refresh', callback_data: `a:home:${idx}` }],
     ...(WAKE_URL ? [[{ text: '⚡ Wake / status page', url: WAKE_URL }]] : []),
   ],
 })
@@ -118,7 +119,7 @@ const detailBar = (action, idx) => ({
     [{ text: '🔁 Refresh', callback_data: `a:${action}:${idx}` }],
   ],
 })
-const kbFor = (action, idx) => (action === 'home' || action === 'status' ? KEYBOARD(idx) : detailBar(action, idx))
+const kbFor = (action, idx) => (['home', 'status', 'boxes'].includes(action) ? KEYBOARD(idx) : detailBar(action, idx))
 
 // ask the selected box for the page; fall back to this machine's own renderer for the main box
 async function remoteView(idx, action) {
@@ -214,6 +215,34 @@ async function dashboard() {
 🕒 Last claim: ${esc(last)}`
 }
 
+
+// Per-box liveness. A paused sandbox answers nothing, and a request that takes seconds means the
+// box had to resume first - which is worth showing rather than hiding.
+async function boxesView() {
+  const rows = await Promise.all(BOXES.map(async (box, i) => {
+    const base = String(box.url).replace(/\/$/, '')
+    const tok = box.token ? `?t=${encodeURIComponent(box.token)}` : ''
+    const started = Date.now()
+    const name = shortName(box.name)
+    try {
+      const [st, box2] = await Promise.all([
+        fetch(`${base}/api/status${tok}`, { signal: AbortSignal.timeout(12000) }).then((r) => r.json()),
+        fetch(`${base}/api/box${tok}`, { signal: AbortSignal.timeout(12000) }).then((r) => r.json()).catch(() => null),
+      ])
+      const ms = Date.now() - started
+      const up = box2 && box2.uptime_s ? `${Math.floor(box2.uptime_s / 3600)}h${String(Math.floor((box2.uptime_s % 3600) / 60)).padStart(2, '0')}m` : '?'
+      const watch = box2?.services?.['flop-watch'] || '?'
+      const step = box2?.services?.['flop-step.timer'] || '?'
+      const dot = ms < 3000 ? '🟢' : '🟡'
+      const when = ms < 3000 ? 'live' : `woke in ${(ms / 1000).toFixed(1)}s`
+      return `${dot} <b>${esc(name)}</b> · ${when}\n   up ${esc(up)} · watch ${esc(watch)} · step ${esc(step)}\n   data ${esc(st?.age_s ?? '?')}s old · ${esc(st?.balance ?? '?')} FLOP`
+    } catch {
+      return `🔴 <b>${esc(name)}</b> · asleep (no answer)\n   a tap on Wake all wakes it`
+    }
+  }))
+  return `<b>Boxes</b>\n\n${rows.join('\n')}`
+}
+
 async function view(action) {
   switch (action) {
     case 'bal': {
@@ -263,6 +292,8 @@ async function view(action) {
       })
       return `<b>Open channels</b> (${rows.length})\n<pre>${esc(lines.join('\n'))}</pre>`
     }
+    case 'boxes':
+      return boxesView()
     case 'status':
       return `${await dashboard()}\n\n<b>Faucet detail</b>\n${await faucetInfo()}`
     case 'home':
