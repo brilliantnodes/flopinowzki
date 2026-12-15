@@ -31,12 +31,25 @@ if (!text.trim()) process.exit(0)
 
 const escape = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 const WAKE_URL = process.env.FLOP_WAKE_URL || ''
+// A pushed card belongs to one box: every button it carries must keep pointing at that box, or a
+// tap on GYUKA's card would answer with the main wallet's numbers.
+const IDX = Math.max(0, Number(process.env.FLOP_BOX_INDEX || 0) || 0)
+const BOXES = (() => {
+  try {
+    return JSON.parse(readFileSync('$FLOP_STATE/boxes.json', 'utf8'))
+  } catch {
+    return [{ name: 'main' }]
+  }
+})()
+const shortName = (n) => String(n).replace(/\(.*\)/, '').trim().slice(0, 12)
+const selector = BOXES.map((b, i) => [{ text: `${i === IDX ? '• ' : ''}${shortName(b.name)}`, callback_data: `a:home:${i}` }])
 const KEYBOARD = {
   inline_keyboard: [
-    [{ text: '💰 Balance', callback_data: 'a:bal' }, { text: '🎟 Vouchers', callback_data: 'a:vou' }],
-    [{ text: '🚰 Faucet', callback_data: 'a:faucet' }, { text: '⛏ Miners', callback_data: 'a:miners' }],
-    [{ text: '✅ Settled', callback_data: 'a:settled' }, { text: '⏳ Expired', callback_data: 'a:expired' }],
-    [{ text: '📊 Full status', callback_data: 'a:status' }, { text: '🔁 Refresh', callback_data: 'a:home' }],
+    ...selector,
+    [{ text: '💰 Balance', callback_data: `a:bal:${IDX}` }, { text: '🎟 Vouchers', callback_data: `a:vou:${IDX}` }],
+    [{ text: '🚰 Faucet', callback_data: `a:faucet:${IDX}` }, { text: '⛏ Miners', callback_data: `a:miners:${IDX}` }],
+    [{ text: '✅ Settled', callback_data: `a:settled:${IDX}` }, { text: '⏳ Expired', callback_data: `a:expired:${IDX}` }],
+    [{ text: '📊 Full status', callback_data: `a:status:${IDX}` }, { text: '🔁 Refresh', callback_data: `a:home:${IDX}` }],
     ...(WAKE_URL ? [[{ text: '⚡ Wake / status page', url: WAKE_URL }]] : []),
   ],
 }
