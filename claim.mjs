@@ -188,8 +188,12 @@ async function claimOnce(w) {
     return { r: 'pending' }
   }
   if (r.status === 503 || j.reason === 'faucet_busy') {
-    log(w, 'claim', `503 ${j.reason || 'busy'} queue=${j.queue || '?'} — same nonce, retry fast`)
-    return { r: 'retry' }
+    // the faucet tells us when to come back; retrying on our own fast cadence instead only burns
+    // requests and walks into the edge rate limit
+    const ra = Number(j.retryAfterSeconds)
+    const wait = Number.isFinite(ra) && ra > 0 ? Math.min(ra, 120) : retryAfter(r, 30)
+    log(w, 'claim', `503 ${j.reason || 'busy'} queue=${j.queue || '?'} — same nonce, retry in ${wait}s`)
+    return { r: 'retry', wait: wait * 1000 }
   }
   // a nonce that already produced a final result is dead: rotating is the only way forward
   if (r.status === 409 || /nonce_reused/i.test(text)) {
@@ -254,7 +258,9 @@ do {
     else if (r === 'pause') { st.streak = 0; st.until = Date.now() + (out.wait || 1800e3); next = Math.min(next, (out.wait || 1800e3) / 1000) }
     else if (r === 'retry') {
       st.streak++
-      const wait = FAST[Math.min(st.streak - 1, FAST.length - 1)] + Math.random() * 3
+      // honour the server's retry-after when it gave one; only fall back to the fast ladder when
+      // the answer carried no timing at all
+      const wait = out.wait ? out.wait / 1000 : FAST[Math.min(st.streak - 1, FAST.length - 1)] + Math.random() * 3
       st.until = Date.now() + wait * 1000
       next = Math.min(next, wait)
     } else {

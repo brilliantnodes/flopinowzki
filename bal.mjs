@@ -13,10 +13,22 @@ const rpc = process.env.FLOP_RPC || 'wss://testnet.flop.network'
 
 // connect() carries a timeout: a bare WsProvider left every caller hanging when the RPC went
 // quiet, which turned one dead endpoint into five stopped shell scripts
-const api = await connect(rpc, 20000)
-try {
-  const a = await api.query.system.account(address)
-  console.log((Number(a.data.free.toString()) / 1e18).toFixed(4))
-} finally {
-  try { await api.disconnect() } catch {}
+// one dropped socket used to end a whole harvest run with an empty balance string, which the
+// shell then read as "cannot read balance"; retry before giving up
+let lastErr
+for (let attempt = 1; attempt <= 3; attempt++) {
+  let api
+  try {
+    api = await connect(rpc, 20000)
+    const a = await api.query.system.account(address)
+    console.log((Number(a.data.free.toString()) / 1e18).toFixed(4))
+    process.exit(0)
+  } catch (e) {
+    lastErr = e
+  } finally {
+    try { if (api) await api.disconnect() } catch {}
+  }
+  await new Promise((r) => setTimeout(r, 1500 * attempt))
 }
+console.error(`balance unavailable: ${lastErr && lastErr.message}`)
+process.exit(1)
