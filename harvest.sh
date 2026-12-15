@@ -30,15 +30,20 @@ vouchers() { node "$FLOP_DIR/vouchers.mjs" --config "$CFG" --total 2>/dev/null |
 # one qualifying claim. Run the claimer's own loop for the window instead of spawning a fresh
 # node every attempt: it keeps the nonce warm and follows the faucet's retry-after.
 claim_once() {
-  local before after
+  local before after out rc
   before=$(balance)
-  timeout $(( CLAIM_MIN * 60 )) node claim.mjs --config "$CFG" 2>&1 \
-    | grep -E "finalized|granted|daily cap|low_balance|rate limited" | tail -3 | sed 's/^/  /'
+  out=$(timeout $(( CLAIM_MIN * 60 )) node claim.mjs --config "$CFG" 2>&1 \
+    | grep -E "finalized|granted|daily cap|low_balance|rate limited|1015" | tail -3)
+  [ -n "$out" ] && printf '%s\n' "$out" | sed 's/^/  /'
   after=$(balance)
-  if [ -n "$before" ] && [ -n "$after" ] && [ "$before" != "$after" ]; then
+  # a grant raises the balance; anything else (a session's fee, another writer) is not a grant
+  if [ -n "$before" ] && [ -n "$after" ] && awk "BEGIN{exit !($after > $before)}"; then
     echo "  claim: granted ($before -> $after FLOP)"
     return 0
   fi
+  case "$out" in
+    *"daily cap"*|*low_balance*|*"rate limited"*|*1015*) return 2;;
+  esac
   echo "  claim: still queued after ${CLAIM_MIN} min"
   return 1
 }

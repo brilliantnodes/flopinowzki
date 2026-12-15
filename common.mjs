@@ -227,15 +227,19 @@ export async function proxiedFetch(w, url, opts = {}) {
   return fetch(url, merged)
 }
 
+const MAX_BUFFER = 8 * 1024 * 1024   // a runaway worker must not be able to grow this without limit
+
 export function run(cmd, cmdArgs, env, timeoutMs = 1800000, onLine) {
   return new Promise((done) => {
     const p = spawn(cmd, cmdArgs, { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] })
     let out = ''
     let pending = ''            // a line can be split across chunks; reassemble before reporting
-    const eat = (d) => {
+    // stdout and stderr arrive interleaved; sharing one buffer meant a stderr chunk landing
+    // mid-line glued itself onto a JSON line and broke parsing
+    const eat = (d, isErr) => {
       const s = String(d)
-      out += s
-      if (!onLine) { process.stdout.write(s); return }
+      if (out.length < MAX_BUFFER) out += s
+      if (!onLine) { (isErr ? process.stderr : process.stdout).write(s); return }
       pending += s
       const parts = pending.split('\n')
       pending = parts.pop()
@@ -244,8 +248,8 @@ export function run(cmd, cmdArgs, env, timeoutMs = 1800000, onLine) {
     // a spawn failure (ENOENT, EMFILE) emits 'error' and never 'exit': without this listener the
     // whole supervisor dies instead of skipping one wallet
     p.on('error', (e) => { clearTimeout(t); done({ code: -1, out: out + String(e.message) }) })
-    p.stdout.on('data', eat)
-    p.stderr.on('data', eat)
+    p.stdout.on('data', (d) => eat(d, false))
+    p.stderr.on('data', (d) => eat(d, true))
     // a session that ignores SIGTERM (stuck on a slow RPC) must not block the wallet forever
     let killTimer = null
     const t = setTimeout(() => {
