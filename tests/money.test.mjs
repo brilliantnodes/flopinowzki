@@ -155,6 +155,7 @@ const faucet = createServer(async (req, res) => {
     if (mode === 'cap429') return json(429, { success: false, error: 'Agent grant limit is 1000 FLOP per account per rolling 24 hours' })
     if (mode === 'capSoon') return json(429, { success: false, reason: 'agent_daily_cap', error: `Agent grant limit is 1000 FLOP per account per rolling 24 hours; this account can claim again at ${faucetSoon}` })
     if (mode === 'spend403') return json(403, { reason: 'agent_spend_missing' })
+    if (mode === 'refuse429') return json(429, { success: false, reason: 'edge_refused', error: 'this edge refuses the request' })
     if (mode === 'ok') return json(202, { status: 'pending', receipt: 'r1' })
     return json(500, {})
   }
@@ -198,6 +199,12 @@ mode = 'spend403'
 const c5 = await run(process.execPath, [join(dir, 'claim.mjs'), '--config', join(dir, 'config.claim.json'), '--once'], { cwd: dir })
 check('claim: a 403 spend requirement pauses too',
   /spend required/.test(c5.out) && /waiting|pausing/.test(c5.out), c5.out.split('\n').filter(Boolean).slice(-1)[0])
+
+// ---------- 4b2. an unrecognised 403/429 must not cost 30 minutes ----------
+mode = 'refuse429'
+const c7 = await run(process.execPath, [join(dir, 'claim.mjs'), '--config', join(dir, 'config.claim.json'), '--once'], { cwd: dir })
+check('claim: an unrecognised 429 retries in a minute and shows the body',
+  /refused/.test(c7.out) && /retrying in 60s/.test(c7.out), c7.out.split('\n').filter(Boolean).slice(-1)[0])
 
 // ---------- 4c. a cap answer that names a nearby time must not wait half an hour ----------
 const soon = new Date(Date.now() + 3000).toISOString()

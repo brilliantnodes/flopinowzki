@@ -160,15 +160,14 @@ async function claimOnce(w) {
     return { r: 'retry' }
   }
   // refusals that need a settle or a new day, not a faster retry. The faucet reports the rolling
-  // cap as 403 or as 429 depending on the edge in front of it; both mean "come back later", and
-  // treating the 429 as a generic error hammered it every 20 seconds.
+  // cap as 403 or as 429 depending on the edge in front of it; both mean "come back later".
   const capText = `${j.reason || ''} ${j.error || ''} ${text}`.toLowerCase()
   const capped = /agent_daily_cap|grant limit|per rolling 24 hours/.test(capText)
   const needsSpend = /agent_spend_missing/.test(capText)
-  if (r.status === 403 || r.status === 429 || capped || needsSpend) {
+  if (capped || needsSpend) {
     const next = (j.details && j.details.nextEligibleAt) || j.nextEligibleAt
       || (String(j.error || '').match(/[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z/) || [])[0] || ''
-    const why = capped ? 'daily cap' : needsSpend ? 'spend required' : (j.reason || j.error || 'refused')
+    const why = capped ? 'daily cap' : 'spend required'
     // the faucet usually names the exact second the window reopens: waiting a flat 30 minutes
     // missed a window that was 14 seconds away
     let waitMs = 1800e3
@@ -178,6 +177,13 @@ async function claimOnce(w) {
     }
     log(w, 'claim', `${r.status} ${why}${next ? ' — next ' + next : ''} — waiting ${Math.round(waitMs / 1000)}s`)
     return { r: 'pause', wait: waitMs }
+  }
+  // any other 403/429 is a refusal we do not recognise: retry soon, not in half an hour, and show
+  // the body so the reason is visible instead of a generic "refused"
+  if (r.status === 403 || r.status === 429) {
+    const body = (j.reason || j.error || text || '').toString().replace(/\s+/g, ' ').slice(0, 120)
+    log(w, 'claim', `${r.status} refused (${body}) — retrying in 60s`)
+    return { r: 'pause', wait: 60e3 }
   }
   log(w, 'claim', `${r.status} ${text.slice(0, 160)}`)
   return { r: 'error' }
