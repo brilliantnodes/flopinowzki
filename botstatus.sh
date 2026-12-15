@@ -32,7 +32,7 @@ grants=0
 [ -f "$LOG" ] && grants=$(grep -c "^$TODAY .*finalized" "$LOG" 2>/dev/null || echo 0)
 case "$grants" in ''|*[!0-9]*) grants=0;; esac
 
-read -r spent _bgrants bdate <<<"$(node -e '
+read -r spent _ _ <<<"$(node -e '
 const fs=require("fs"),f=process.argv[1]
 try{const b=JSON.parse(fs.readFileSync(f,"utf8"));console.log(`${b.spent||0} ${b.grants||0} ${b.date||"-"}`)}catch{console.log("0 0 -")}
 ' "$budget" 2>/dev/null || echo "0 0 -")"
