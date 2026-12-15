@@ -77,6 +77,19 @@ for i in $(seq 1 "$ROUNDS"); do
     echo "  settled on chain (voucher $v0 -> $v1) - the client error was about confirmation"
     settled=1
   fi
+  # the mint finalises a little after the client gives up, so give the chain a short grace
+  # period before writing the miner off: a voucher seen here means it settled after all
+  if [ "$settled" = "0" ] && [ -n "$v0" ]; then
+    for _ in 1 2 3; do
+      sleep 30
+      v1=$(node "$FLOP_DIR/vouchers.mjs" --config "$CFG" --total 2>/dev/null | tail -1)
+      if [ -n "$v1" ] && [ "$v1" != "$v0" ]; then
+        echo "  settled on chain after a grace period (voucher $v0 -> $v1)"
+        settled=1
+        break
+      fi
+    done
+  fi
 
   if [ "$settled" = "1" ]; then
     node "$FLOP_DIR/pick.mjs" --ok "$miner" >/dev/null 2>&1
