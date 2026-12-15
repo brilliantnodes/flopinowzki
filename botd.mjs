@@ -55,6 +55,16 @@ const KEYBOARD = {
     [{ text: '📊 Full status', callback_data: 'a:status' }, { text: '🔁 Refresh', callback_data: 'a:home' }],
   ],
 }
+// A detail page is the same message, redrawn: one bar underneath with the way back to the dashboard
+// and a refresh that re-reads the chain. Nothing here sends a second message.
+const detailBar = (action) => ({
+  inline_keyboard: [
+    [{ text: '⬅️ Back to dashboard', callback_data: 'a:home' }],
+    [{ text: '🔁 Refresh', callback_data: `a:${action}` }],
+  ],
+})
+const kbFor = (action) => (action === 'home' || action === 'status' ? KEYBOARD : detailBar(action))
+
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 const wibAll = (lines) => lines.map((l) => l.replace(/(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}):\d{2}Z?/, (_, d, t) => toWib(`${d} ${t}`)))
@@ -147,7 +157,7 @@ async function sendHome(chatId, editId) {
   const text = await view('home')
   if (editId) {
     const r = await api('editMessageText', { chat_id: chatId, message_id: editId, text, parse_mode: 'HTML', reply_markup: KEYBOARD, disable_web_page_preview: true })
-    if (r.ok) return
+    if (r.ok || /not modified/i.test(String(r.description || ''))) return
   }
   await api('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', reply_markup: KEYBOARD, disable_web_page_preview: true })
 }
@@ -182,9 +192,13 @@ while (!stopping) {
       const text = await view(action)
       const r = await api('editMessageText', {
         chat_id: chatId, message_id: cq.message.message_id, text, parse_mode: 'HTML',
-        reply_markup: KEYBOARD, disable_web_page_preview: true,
+        reply_markup: kbFor(action), disable_web_page_preview: true,
       })
-      if (!r.ok) await api('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', reply_markup: KEYBOARD })
+      // "message is not modified" means the card already says exactly this: answer it as a no-op
+      // rather than posting a duplicate message into the chat
+      if (!r.ok && !/not modified/i.test(String(r.description || ''))) {
+        console.log(`${new Date().toISOString().slice(11, 19)} edit failed: ${r.description}`)
+      }
       continue
     }
 

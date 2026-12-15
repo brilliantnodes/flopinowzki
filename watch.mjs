@@ -1,0 +1,130 @@
+// flop_farmOS — autonomous FLOP Testnet wallet automation
+// Author & maintainer: @frianowzki
+// watch.mjs — the real-time side: a small loop that notices a mint or a faucet grant the moment it
+// lands, instead of waiting for the hourly card.
+//
+// Two signals are cheap enough to poll every 20 seconds: the voucher total (one query against the
+// assets pallet) and the last line of the claim log. The wallet balance is only read when one of
+// them fires, because a fresh balance read is the expensive call and it is exactly what a spent
+// session drags out into tens of seconds.
+//
+// Nothing is announced twice: the last values seen are kept in state/tg/seen.json, so a restart
+// resumes from what the operator was already told.
+import { readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { execFile } from 'node:child_process'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+const STATE = process.env.FLOP_STATE || '$FLOP_STATE'
+const DIR = process.env.FLOP_DIR || HERE
+const CFG = process.env.FLOP_CONFIG || 'config.win2.json'
+const KS = process.env.FLOP_KEYSTORE || '$FLOP_STATE/wallet.json'
+const LOG = join(STATE, 'logs', 'win2-claim.log')
+const SEEN = join(STATE, 'tg', 'seen.json')
+const TICK_MS = Number(process.env.FLOP_WATCH_SECONDS || 20) * 1000
+const WIB_MS = 7 * 3600 * 1000
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+const wib = (d = new Date()) => {
+  const t = new Date(d.getTime() + WIB_MS)
+  const p = (n) => String(n).padStart(2, '0')
+  return `${t.getUTCDate()} ${MONTHS[t.getUTCMonth()]} ${p(t.getUTCHours())}:${p(t.getUTCMinutes())} WIB`
+}
+
+const read = (p, fb = '') => { try { return readFileSync(p, 'utf8') } catch { return fb } }
+const log = (m) => console.log(`${new Date().toISOString().slice(11, 19)} ${m}`)
+
+const run = (args, ms) => new Promise((resolve) => {
+  execFile('node', args, { cwd: DIR, timeout: ms, maxBuffer: 2 * 1024 * 1024, env: process.env },
+    (err, stdout) => resolve(err ? '' : String(stdout).trim()))
+})
+
+const num = (s) => { const n = Number(String(s).match(/-?\d+(\.\d+)?/)?.[0]); return Number.isFinite(n) ? n : null }
+
+async function vouchers() {
+  return num((await run([join(DIR, 'vouchers.mjs'), '--config', CFG, '--total'], 40000)).split('\n').pop())
+}
+
+async function balance() {
+  // bal.mjs reads the address straight out of the keystore, so no password is needed here, and it
+  // is the shortest path to the number; the cached wrapper is the fallback when it misbehaves
+  const direct = num((await run([join(DIR, 'bal.mjs'), KS], 60000)).split('\n').pop())
+  if (direct !== null) return direct
+  return num((await run([join(DIR, 'balcached.sh'), '--fresh', KS], 120000)).split('\n').pop())
+}
+
+const activeSession = () => new Promise((resolve) => {
+  execFile('bash', ['-c', 'pgrep -f "session.mjs|spend.mjs" >/dev/null && echo 1 || echo 0'],
+    { timeout: 5000 }, (e, out) => resolve(String(out).trim() === '1'))
+})
+
+const notify = (text) => run([join(DIR, 'notify.mjs'), '--html', text], 25000)
+const fx = (n) => Number(n).toFixed(2)
+
+let seen = { voucher: null, lastLine: '', balance: null }
+try { if (existsSync(SEEN)) seen = { ...seen, ...JSON.parse(readFileSync(SEEN, 'utf8')) } } catch {}
+const save = () => { try { writeFileSync(SEEN + '.tmp', JSON.stringify(seen)); writeFileSync(SEEN, JSON.stringify(seen)) } catch {} }
+
+// first run only records the current state: do not announce the past as if it just happened
+if (seen.voucher === null) {
+  seen.voucher = await vouchers()
+  seen.lastLine = read(LOG).trim().split('\n').pop() || ''
+  seen.balance = await balance()
+  save()
+  log(`baseline: vouchers ${seen.voucher}, balance ${seen.balance}`)
+}
+
+let tick = 0
+for (;;) {
+  tick++
+  try {
+    // 1. a mint: the settlement the operator actually cares about
+    const vou = await vouchers()
+    if (vou !== null && seen.voucher !== null && vou > seen.voucher + 0.0001) {
+      const gain = vou - seen.voucher
+      const bal = await balance()
+      if (bal !== null) seen.balance = bal
+      await notify(`✅ <b>Escrow settled</b>\n+${fx(gain)} vouchers → <b>${fx(vou)}</b>\nbalance ${bal === null ? '?' : fx(bal)} FLOP\n🕒 ${wib()}`)
+      log(`settle +${fx(gain)} -> ${fx(vou)}`)
+      seen.voucher = vou
+      save()
+    } else if (vou !== null && vou !== seen.voucher) {
+      // persist even when nothing is announced, so a restart does not replay an old mint
+      seen.voucher = vou
+      save()
+    }
+
+    // 2. a faucet grant: the claim log writes one line per finalized grant
+    const last = read(LOG).trim().split('\n').pop() || ''
+    if (last && last !== seen.lastLine) {
+      const tx = (last.match(/tx=(0x[0-9a-f]+)/) || [])[1] || ''
+      if (last.includes('finalized')) {
+        const bal = await balance()
+        if (bal !== null) seen.balance = bal
+        const today = new Date().toISOString().slice(0, 10)
+        const count = read(LOG).split('\n').filter((l) => l.startsWith(today) && l.includes('finalized')).length
+        await notify(`💰 <b>Faucet grant #${count}</b>\nbalance <b>${bal === null ? '?' : fx(bal)}</b> FLOP\ntx <code>${tx.slice(0, 14)}…</code>\n🕒 ${wib()}`)
+        log(`grant #${count} ${tx.slice(0, 12)}`)
+      }
+      seen.lastLine = last
+      save()
+    }
+
+    // 3. an escrow coming back without a mint (the session timed out and the channel refunded).
+    //    Checked slowly, and only while nothing is spending, so a running session's own balance
+    //    swings are never mistaken for a refund.
+    if (tick % 15 === 0 && !(await activeSession())) {
+      const bal = await balance()
+      if (bal !== null && seen.balance !== null && bal > seen.balance + 3) {
+        const back = bal - seen.balance
+        await notify(`↩️ <b>Escrow returned</b>\n+${fx(back)} FLOP → balance <b>${fx(bal)}</b>\n🕒 ${wib()}`)
+        log(`escrow back +${fx(back)}`)
+      }
+      if (bal !== null) { seen.balance = bal; save() }
+    }
+  } catch (e) {
+    log(`tick error: ${String(e.message).slice(0, 100)}`)
+  }
+  await new Promise((r) => setTimeout(r, TICK_MS))
+}
