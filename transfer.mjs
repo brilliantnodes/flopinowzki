@@ -22,11 +22,20 @@ const flag = (name, fallback = '') => {
 const DRY = process.argv.includes('--dry-run')
 const keystorePath = flag('keystore', 'wallets/my-wallet.json')
 const to = flag('to')
-const amount = Number(flag('amount', '0'))
+const amountRaw = flag('amount', '0')
 const rpc = process.env.FLOP_RPC || 'wss://testnet.flop.network'
-if (!to || !(amount > 0)) {
+const TX_TIMEOUT_MS = Number(process.env.FLOP_TX_TIMEOUT_SECONDS || 180) * 1000
+
+if (!to || !(Number(amountRaw) > 0)) {
   console.error('usage: node transfer.mjs --keystore K --to ADDRESS --amount FLOP [--dry-run]')
   process.exit(2)
+}
+
+// 18 decimals from the decimal string: multiplying a float by 1e18 loses the last digits
+function toPlanck(decimal) {
+  const m = String(decimal).trim().match(/^(\d+)(?:\.(\d{1,18}))?$/)
+  if (!m) throw new Error(`not a decimal amount: ${decimal}`)
+  return BigInt(m[1] + (m[2] || '').padEnd(18, '0'))
 }
 
 const json = JSON.parse(readFileSync(keystorePath, 'utf8'))
@@ -38,26 +47,46 @@ await cryptoWaitReady()
 const pair = new Keyring({ type: 'ed25519', ss58Format: 42 }).addFromJson(json)
 try { pair.decodePkcs8(pass) } catch { console.error('transfer: cannot unlock the keystore'); process.exit(1) }
 
-const api = await connect(rpc, 30000)
+let api
+let code = 0
 try {
+  api = await connect(rpc, 30000)
   const account = await api.query.system.account(pair.address)
   const free = Number(account.data.free.toString()) / 1e18
-  const value = BigInt(Math.round(amount * 1e6)) * BigInt(1e12)   // 18 decimals, built from a decimal string
-  const plan = `from ${pair.address} to ${to} amount ${amount} FLOP (free now ${free.toFixed(4)})`
-  if (DRY) { console.log(`dry-run: ${plan}`); process.exit(0) }
-  if (amount + 0.5 > free) { console.error(`transfer: ${plan} — not enough balance for the fee buffer`); process.exit(1) }
+  const value = toPlanck(amountRaw)
+  const amount = Number(amountRaw)
+  const plan = `from ${pair.address} to ${to} amount ${amountRaw} FLOP (free now ${free.toFixed(4)})`
 
-  const tx = api.tx.balances.transferKeepAlive(to, value)
-  const hash = await new Promise((resolve, reject) => {
-    tx.signAndSend(pair, ({ status, dispatchError, txHash }) => {
-      if (dispatchError) {
-        reject(new Error(dispatchError.toString()))
-        return
-      }
-      if (status.isFinalized) resolve(txHash.toHex())
-    }).catch(reject)
-  })
-  console.log(`finalized tx=${hash}`)
+  if (DRY) {
+    console.log(`dry-run: ${plan}`)
+  } else if (amount + 0.5 > free) {
+    console.error(`transfer: ${plan} — not enough balance for the fee buffer`)
+    code = 1
+  } else {
+    // a send can hang forever on a half-open socket: race it against a timer, and always unsubscribe
+    let unsub = null
+    const hash = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`no finalisation within ${TX_TIMEOUT_MS / 1000}s`)), TX_TIMEOUT_MS)
+      api.tx.balances.transferKeepAlive(to, value).signAndSend(pair, (result) => {
+        if (result.dispatchError) {
+          clearTimeout(timer)
+          reject(new Error(result.dispatchError.toString()))
+          return
+        }
+        if (result.status.isFinalized) {
+          clearTimeout(timer)
+          resolve(result.txHash.toHex())
+        }
+      }).then((u) => { unsub = u }).catch((e) => { clearTimeout(timer); reject(e) })
+    })
+    if (typeof unsub === 'function') unsub()
+    console.log(`finalized tx=${hash}`)
+  }
+} catch (e) {
+  // a throw inside try used to skip the disconnect; now the socket is closed after the report
+  console.error(`transfer: ${String(e.message).slice(0, 120)}`)
+  code = 1
 } finally {
-  await api.disconnect()
+  try { await api?.disconnect() } catch {}
 }
+process.exit(code)

@@ -124,7 +124,9 @@ const kbFor = (action, idx) => (action === 'home' || action === 'status' ? KEYBO
 async function remoteView(idx, action) {
   const box = BOXES[idx] || BOXES[0]
   try {
-    const url = `${String(box.url).replace(/\/$/, '')}/api/view?action=${encodeURIComponent(action)}`
+    const base = String(box.url).replace(/\/$/, '')
+    const token = box.token ? `&t=${encodeURIComponent(box.token)}` : ''
+    const url = `${base}/api/view?action=${encodeURIComponent(action)}${token}`
     const r = await fetch(url, { signal: AbortSignal.timeout(30000) })
     const j = await r.json()
     if (j && typeof j.text === 'string' && j.text.trim()) return j.text
@@ -272,7 +274,7 @@ async function view(action) {
 async function sendHome(chatId, editId) {
   const text = await remoteView(0, 'home')
   if (editId) {
-    const r = await api('editMessageText', { chat_id: chatId, message_id: editId, text, parse_mode: 'HTML', reply_markup: KEYBOARD, disable_web_page_preview: true })
+    const r = await api('editMessageText', { chat_id: chatId, message_id: editId, text, parse_mode: 'HTML', reply_markup: KEYBOARD(0), disable_web_page_preview: true })
     if (r.ok || /not modified/i.test(String(r.description || ''))) return
   }
   await api('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', reply_markup: KEYBOARD(0), disable_web_page_preview: true })

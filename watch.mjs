@@ -10,7 +10,7 @@
 //
 // Nothing is announced twice: the last values seen are kept in state/tg/seen.json, so a restart
 // resumes from what the operator was already told.
-import { readFileSync, writeFileSync, existsSync, readdirSync, statSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync, readdirSync, statSync, renameSync } from 'node:fs'
 import { execFile } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -37,7 +37,7 @@ const LOG = process.env.FLOP_CLAIM_LOG || (() => {
 })()
 const SEEN = join(STATE, 'tg', 'seen.json')
 const TICK_MS = Number(process.env.FLOP_WATCH_SECONDS || 20) * 1000
-const LABEL = process.env.FLOP_LABEL || 'FLOP farm'
+const LABEL = (process.env.FLOP_LABEL || 'FLOP farm').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))
 const WIB_MS = 7 * 3600 * 1000
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
@@ -55,6 +55,13 @@ const run = (args, ms) => new Promise((resolve) => {
     (err, stdout) => resolve(err ? '' : String(stdout).trim()))
 })
 
+// shell scripts need bash: handing balcached.sh to node is a SyntaxError, which is why the balance
+// fallback never worked
+const sh = (args, ms) => new Promise((resolve) => {
+  execFile('bash', args, { cwd: DIR, timeout: ms, maxBuffer: 2 * 1024 * 1024, env: process.env },
+    (err, stdout) => resolve(err ? '' : String(stdout).trim()))
+})
+
 const num = (s) => { const n = Number(String(s).match(/-?\d+(\.\d+)?/)?.[0]); return Number.isFinite(n) ? n : null }
 
 async function vouchers() {
@@ -66,7 +73,7 @@ async function balance() {
   // is the shortest path to the number; the cached wrapper is the fallback when it misbehaves
   const direct = num((await run([join(DIR, 'bal.mjs'), KS], 60000)).split('\n').pop())
   if (direct !== null) return direct
-  return num((await run([join(DIR, 'balcached.sh'), '--fresh', KS], 120000)).split('\n').pop())
+  return num((await sh([join(DIR, 'balcached.sh'), '--fresh', KS], 120000)).split('\n').pop())
 }
 
 const activeSession = () => new Promise((resolve) => {
@@ -79,7 +86,13 @@ const fx = (n) => Number(n).toFixed(2)
 
 let seen = { voucher: null, lastLine: '', balance: null }
 try { if (existsSync(SEEN)) seen = { ...seen, ...JSON.parse(readFileSync(SEEN, 'utf8')) } } catch {}
-const save = () => { try { writeFileSync(SEEN + '.tmp', JSON.stringify(seen)); writeFileSync(SEEN, JSON.stringify(seen)) } catch {} }
+// write then rename: a half-written seen.json would replay or swallow an event after a restart
+const save = () => {
+  try {
+    writeFileSync(SEEN + '.tmp', JSON.stringify(seen))
+    renameSync(SEEN + '.tmp', SEEN)
+  } catch {}
+}
 
 // first run only records the current state: do not announce the past as if it just happened
 if (seen.voucher === null) {

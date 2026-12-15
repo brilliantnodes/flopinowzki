@@ -5,6 +5,7 @@ set -euo pipefail
 DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 STATE=${FLOP_STATE:-$(dirname "$DIR")}
 AGENT_HOME=${HOME:-/root}
+RUN_USER=${FLOP_USER:-$(id -un)}
 LABEL=${1:?usage: bootstrap-box.sh <LABEL> <keystore>}
 KS=${2:?keystore}
 
@@ -41,7 +42,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-User=user
+User=$RUN_USER
 WorkingDirectory=$DIR
 Environment=HOME=$AGENT_HOME
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
@@ -54,7 +55,7 @@ Environment=FLOP_RPC=https://testnet.flop.network
 Environment=FLOP_DAILY_SPEND_TARGET=500
 Environment=FLOP_MAX_ESCROW=80
 Environment=FLOP_LABEL=$LABEL
-ExecStart=/bin/bash $STATE/step.sh
+ExecStart=/bin/bash $DIR/step.sh
 TimeoutStartSec=1500
 EOF
 
@@ -81,7 +82,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-User=user
+User=$RUN_USER
 WorkingDirectory=$DIR
 Environment=HOME=$AGENT_HOME
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
@@ -100,7 +101,7 @@ StandardError=append:$STATE/logs/watch.log
 EOF
 
 # step.sh runs from the state dir so the same script serves every box
-cp "$DIR/step.sh" "$STATE/step.sh"; chmod +x "$STATE/step.sh"
+# the unit runs the repository copy, so a git pull is enough to deploy a fix
 
 # ---- the wake page: the only act that wakes a paused box ----
 sudo install -d -m 755 /usr/local/lib/keepawake
@@ -113,8 +114,8 @@ Wants=network-online.target
 StartLimitIntervalSec=0
 
 [Service]
-User=user
-Group=user
+User=$RUN_USER
+Group=$RUN_USER
 Environment=HOME=$AGENT_HOME
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
 Type=simple

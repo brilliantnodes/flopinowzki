@@ -31,9 +31,14 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 3000
-WORK = "$FLOP_STATE"
-SCRIPT = os.path.join(WORK, "daily.sh")
-TOKEN_FILE = os.path.join(WORK, "trigger.token")
+# the state directory is whatever the unit says, or the directory above this script: no machine's
+# layout is baked in
+WORK = os.environ.get("FLOP_STATE") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+VIEW_TOKEN = os.environ.get("FLOP_VIEW_TOKEN", "")
+BOT_URL = os.environ.get("FLOP_BOT_URL", "https://t.me/")
+
+SCRIPT = os.environ.get("FLOP_DAILY_SCRIPT") or os.path.join(WORK, "daily.sh")
+TOKEN_FILE = os.environ.get("FLOP_TRIGGER_TOKEN_FILE") or os.path.join(WORK, "trigger.token")
 STATE_FILE = os.path.join(WORK, "state", "last-run.json")
 LOG_DIR = os.path.join(WORK, "logs")
 BAL_CACHE = os.path.join(WORK, ".bal-wallet.cache")
@@ -78,7 +83,7 @@ PAGE = """<!doctype html>
  <div class="row"><span>🚰 Faucet</span><b id="faq">—</b></div>
  <div class="row"><span>🕒 Last claim</span><b id="lst">—</b></div>
  <div class="bar">
-   <a class="btn primary" href="https://t.me/flopinowzki_bot">Open bot</a>
+   <a class="btn primary" href="__BOT_URL__">Open bot</a>
    <button class="btn ghost" onclick="load()">Refresh</button>
  </div>
  <small>Loading this page is what wakes the machine.<br>Add it to your home screen for one tap.</small>
@@ -134,7 +139,7 @@ PAGE_ALL = """<!doctype html>
  <div id="list"></div>
  <div class="bar">
    <button class="primary" onclick="load()">Wake all</button>
-   <a class="btn ghost" href="https://t.me/flopinowzki_bot">Open bot</a>
+   <a class="btn ghost" href="__BOT_URL__">Open bot</a>
  </div>
  <small>Each box answers its own port; a paused sandbox resumes on the request.<br>Add this page to your home screen for one tap.</small>
 </div>
@@ -160,9 +165,9 @@ MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", 
 
 
 def wib_clock():
-    """Current WIB wall clock, because every other surface this user reads is in WIB."""
+    """Current WIB wall clock. gmtime plus 7h, so a machine in another timezone still reads right."""
     try:
-        return time.strftime("%d %b %H:%M WIB", time.localtime(time.time() + 7 * 3600 - (0 if time.daylight == 0 else 0)))
+        return time.strftime("%d %b %H:%M WIB", time.gmtime(time.time() + 7 * 3600))
     except Exception:
         return time.strftime("%H:%M UTC", time.gmtime())
 
@@ -203,7 +208,8 @@ def status_snapshot():
         pass
 
     snap["vouchers"] = read_json(SEEN, {}).get("voucher")
-    snap["spent"] = read_json(BUDGET, {}).get("spent", 0)
+    _budget = read_json(BUDGET, {})
+    snap["spent"] = _budget.get("spent", 0) if _budget.get("date") == time.strftime("%Y-%m-%d", time.gmtime()) else 0
 
     today = time.strftime("%Y-%m-%d", time.gmtime())
     try:
@@ -240,6 +246,10 @@ def load_boxes():
     return [{"name": "main", "url": os.environ.get("FLOP_SELF_URL", "http://127.0.0.1:3000")}]
 
 
+def esc(text):
+    return (str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+
+
 def ping_box(box):
     """One GET /healthz: short, and it is what actually resumes a sleeping sandbox."""
     url = str(box.get("url", "")).rstrip("/")
@@ -249,10 +259,10 @@ def ping_box(box):
             ok = resp.status == 200
             body = resp.read(40).decode("utf-8", "replace").strip()
     except Exception as exc:
-        return {"name": box.get("name", "?"), "url": url, "ok": False,
-                "ms": int((time.time() - started) * 1000), "detail": str(exc)[:60]}
-    return {"name": box.get("name", "?"), "url": url, "ok": ok,
-            "ms": int((time.time() - started) * 1000), "detail": body}
+        return {"name": esc(box.get("name", "?")), "url": esc(url), "ok": False,
+                "ms": int((time.time() - started) * 1000), "detail": esc(str(exc)[:60])}
+    return {"name": esc(box.get("name", "?")), "url": esc(url), "ok": ok,
+            "ms": int((time.time() - started) * 1000), "detail": esc(body)}
 
 
 def wake_all():
@@ -279,7 +289,7 @@ def script_env():
         "FLOP_CONFIG": "config.json",
         "FLOP_RPC": "https://testnet.flop.network",
         "PATH": "/usr/local/bin:/usr/bin:/bin",
-        "HOME": "$HOME",
+        "HOME": os.environ.get("HOME", "/root"),
     })
     try:
         with open(os.path.join(DIR, "config.json"), "r", encoding="utf-8") as fh:
@@ -302,10 +312,6 @@ def run_node(script, *args, **kw):
         return done.stdout
     except (OSError, subprocess.SubprocessError):
         return ""
-
-
-def esc(text):
-    return (str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
 
 
 def box_label():
@@ -331,7 +337,7 @@ def view(action):
     if action == "vou":
         total = run_node("vouchers.mjs", "--config", "config.json", "--total").strip().splitlines()
         detail = run_node("vouchers.mjs", "--config", "config.json").splitlines()
-        mints = [ln for ln in detail if ln.strip().startswith("2026-")][:5]
+        mints = [ln for ln in detail if ln.strip().startswith(tuple("0123456789"))][:5]
         return (f"<b>Vouchers</b>\ntotal <b>{esc(total[-1] if total else '?')}</b>\n\n"
                 f"latest mints:\n<pre>{esc(chr(10).join(mints) or '—')}</pre>")
     if action == "faucet":
@@ -354,7 +360,7 @@ def view(action):
                 f"by model:\n<pre>{esc(models)}</pre>\n\nproven settlers:\n<pre>{esc(proven)}</pre>")
     if action == "settled":
         detail = run_node("vouchers.mjs", "--config", "config.json").splitlines()
-        mints = [ln for ln in detail if ln.strip().startswith("2026-")][:8]
+        mints = [ln for ln in detail if ln.strip().startswith(tuple("0123456789"))][:8]
         return f"<b>Recent settlements</b>\n<pre>{esc(chr(10).join(mints) or 'none yet')}</pre>"
     if action == "expired":
         out = run_node("reclaim_extra.mjs", "--all", "--dry-run",
@@ -386,8 +392,8 @@ def faucet_lines():
         q = a.get("queue") or {}
         pool = (a.get("pools") or {}).get("refill") or {}
         pct = int(100 * pool.get("remainingFlop", 0) / pool["limitFlop"]) if pool.get("limitFlop") else "?"
-        return (f"status <b>{f.get('status')}</b> · funded {f.get('funded')}\n"
-                f"queue {q.get('waiting', '?')} waiting · accepting {q.get('accepting')}/{q.get('capacity')}\n"
+        return (f"status <b>{esc(f.get('status'))}</b> · funded {esc(f.get('funded'))}\n"
+                f"queue {esc(q.get('waiting', '?'))} waiting · accepting {esc(q.get('accepting'))}/{esc(q.get('capacity'))}\n"
                 f"refill {a.get('refillSpendMultiplier', '?')}x spend · cap {a.get('rolling24HourCapFlop', '?')} FLOP/24h"
                 f" · floor {a.get('minimumRefillSpendFlop', '?')}\n"
                 f"refill pool left {pool.get('remainingFlop', '?')} ({pct}%)")
@@ -495,9 +501,21 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"boxes": wake_all(), "at": wib_clock()})
             return
         if path == "/wake-all":
-            self._send(200, PAGE_ALL.encode(), "text/html; charset=utf-8")
+            self._send(200, PAGE_ALL.replace("__BOT_URL__", BOT_URL).encode(), "text/html; charset=utf-8")
             return
         if path == "/api/view":
+            # read-only, but it exposes balances and ?action=expired runs a reclaim of up to 170 s:
+            # gate it on the shared view token when one is configured
+            if VIEW_TOKEN:
+                got = self.headers.get("X-Farm-Token", "")
+                q0 = self.path.split("?", 1)[1] if "?" in self.path else ""
+                for pair in q0.split("&"):
+                    k, _, v = pair.partition("=")
+                    if k == "t":
+                        got = v
+                if not got or not hmac.compare_digest(got, VIEW_TOKEN):
+                    self._json(403, {"error": "forbidden"})
+                    return
             query = self.path.split("?", 1)[1] if "?" in self.path else ""
             action = "home"
             for pair in query.split("&"):
@@ -517,7 +535,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"running": running, **(state or {})})
             return
         if path == "/wake":
-            self._send(200, PAGE.encode(), "text/html; charset=utf-8")
+            self._send(200, PAGE.replace("__BOT_URL__", BOT_URL).encode(), "text/html; charset=utf-8")
             return
         self._send(200, b"ok\n", "text/plain; charset=utf-8")
 

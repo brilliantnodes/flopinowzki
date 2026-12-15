@@ -1,0 +1,44 @@
+{
+  "name": "tiny",
+  "label": "Smallest possible spend per round, to farm the refill floor",
+  "why": "A refill is max(10 FLOP, 2x spend). Below 5 FLOP of spend the floor wins, so 1 FLOP spent returns 10 - about ten times the outlay, against twice at any larger escrow. The binding limit stops being the wallet and becomes the three grants an IP gets per day, so the shape here is: three one-FLOP rounds a day, each one triggering the ten.",
+  "config": {
+    "rpc": "wss://testnet.flop.network",
+    "faucet": "https://faucet.flop.network",
+    "models": [
+      "auto"
+    ],
+    "modelRank": [
+      "32b",
+      "14b",
+      "8b",
+      "4b"
+    ],
+    "escrow": 1,
+    "escrowMax": 1,
+    "tokens": 512,
+    "sessionTimeout": 900,
+    "pauseSeconds": 60,
+    "maxTriesPerRound": 2,
+    "reclaimSeconds": 300,
+    "claimMinHours": 0,
+    "shards": 1,
+    "shard": 0,
+    "wallets": [
+      {
+        "name": "wallet",
+        "keystore": "wallets/my-wallet.json",
+        "passfile": "wallets/password.txt",
+        "proxy": ""
+      }
+    ],
+    "genesis": "0x918abd58fb16306b30ef3886514cfaebffecb4de43e82b6f8ec4795c43cfd800",
+    "voucherAsset": ""
+  },
+  "env": {
+    "FLOP_MIN_ESCROW": "1",
+    "FLOP_MAX_ESCROW": "1",
+    "FLOP_DAILY_SPEND_TARGET": "30",
+    "FLOP_GRANTS_PER_DAY": "3"
+  }
+}
