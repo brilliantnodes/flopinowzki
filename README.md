@@ -420,6 +420,10 @@ cooldown          none — spend and the cap are what bind
 | `harvest.sh` | small-escrow loop: spend the minimum, take the 10 FLOP floor, repeat |
 | `ladder.sh` | staged climb: cross the 5 FLOP threshold, then grow the spend until the cap |
 | `presets/` | four named configurations: conservative, balanced, aggressive, claim-only |
+| `claim-until-granted.sh` | keep asking the faucet with one nonce until a grant finalises |
+| `settle-then-claim.sh` | wait for the session to close, then claim the refill |
+| `earn-loop.sh` | claim → spend 80% → settle → repeat |
+| `spend-until-dry.sh` | halve the balance into back-to-back sessions when no refill is possible |
 | `step.sh` | one rung per invocation, so a scheduler drives it and a failure costs one tick |
 | `cycle.sh` | spend half the balance, take the refill, repeat |
 | `journal.mjs` | records a round whose settlement could not be confirmed, for later reconciliation |
