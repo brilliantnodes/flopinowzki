@@ -22,6 +22,8 @@ except Exception: print("wallets/my-wallet.json")' "$DIR/$CFG" 2>/dev/null || ec
 fi
 MIN_ESCROW=${1:-3}
 FAIL_MAX=${2:-2}
+# FLOP_RESERVE is money this loop must not touch: it is what the next refill cycle starts from
+RESERVE=${FLOP_RESERVE:-0}
 LOG=$STATE/logs/spend-until-dry.log
 mkdir -p "$STATE/logs" "$STATE/state"
 
@@ -38,9 +40,9 @@ round=0
 while :; do
   bal=$(balance)
   case "$bal" in ''|*[!0-9.]*) say "balance unreadable — stopping"; break;; esac
-  escrow=$(awk -v b="$bal" 'BEGIN{e=int(b/2); if(e<1)e=1; print e}')
-  if [ "$escrow" -lt "$MIN_ESCROW" ]; then
-    say "balance $bal leaves escrow $escrow — below the $MIN_ESCROW floor, stopping"
+  escrow=$(awk -v b="$bal" -v r="$RESERVE" 'BEGIN{e=int((b-r)/2); if(e<1)e=1; print e}')
+  if [ "$escrow" -lt "$MIN_ESCROW" ] || awk -v b="$bal" -v r="$RESERVE" 'BEGIN{exit !(b - r < 1)}'; then
+    say "balance $bal with reserve $RESERVE cannot fund an escrow of $MIN_ESCROW — stopping"
     break
   fi
   round=$((round + 1))

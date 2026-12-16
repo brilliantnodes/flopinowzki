@@ -25,6 +25,8 @@ CLAIM_ROUNDS=${2:-6}
 CLAIM_MIN=${3:-3}
 GAIN_TRIES=${4:-20}
 SHARE=${FLOP_SPEND_SHARE:-80}
+# money this loop must not touch: the next cycle needs a round it can afford
+RESERVE=${FLOP_RESERVE:-0}
 LOG=$STATE/logs/earn-loop.log
 mkdir -p "$STATE/logs" "$STATE/state"
 
@@ -57,7 +59,7 @@ for cycle in $(seq 1 "$CYCLES"); do
 
   bal=$(balance)
   case "$bal" in ''|*[!0-9.]*) say "balance unreadable — stopping"; exit 1;; esac
-  escrow=$(awk -v b="$bal" -v s="$SHARE" 'BEGIN{e=int(b*s/100); if(e<1)e=1; print e}')
+  escrow=$(awk -v b="$bal" -v s="$SHARE" -v r="$RESERVE" 'BEGIN{e=int((b-r)*s/100); if(e<1)e=1; print e}')
   say "balance $bal FLOP -> escrow $escrow FLOP (${SHARE}%)"
   tell "💰 earn-loop cycle $cycle: balance $bal, spending $escrow"
 
