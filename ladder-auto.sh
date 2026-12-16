@@ -3,8 +3,9 @@
 # Author & maintainer: @frianowzki
 # ladder-auto.sh — pick the escrow stage from the balance, once a day.
 #
-# Day one on a fresh wallet is about reaching the refill floor: one FLOP a round, three rounds, three
-# tens back. Once the balance can carry a real session the same credits buy far more: a round that
+# Day one on a fresh wallet is about reaching the refill floor, but not with one-FLOP rounds: a
+# channel that small costs more to close than it holds, so a failed round strands it forever. Three
+# FLOP is the smallest round that can still be recovered. Once the balance can carry a real session the same credits buy far more: a round that
 # spends 12 is refunded 24, the next 24 becomes 48. So the ladder is not a fixed number - it is the
 # largest round the balance can survive while still doubling through the day's three grants.
 #
@@ -35,7 +36,7 @@ case "$bal" in ''|*[!0-9.]*) echo "ladder-auto: balance unreadable — leaving t
 
 # stage: (min escrow, max escrow, daily spend target)
 stage=$(awk -v b="$bal" 'BEGIN{
-  if (b < 15)      { print "1 1 30" }
+  if (b < 15)      { print "3 6 30" }
   else if (b < 60) { print "10 50 120" }
   else if (b < 200){ print "25 80 300" }
   else             { print "40 120 500" }

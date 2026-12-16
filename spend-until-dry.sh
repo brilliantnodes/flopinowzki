@@ -20,7 +20,7 @@ import json, sys
 try: print(json.load(open(sys.argv[1]))["wallets"][0]["keystore"])
 except Exception: print("wallets/my-wallet.json")' "$DIR/$CFG" 2>/dev/null || echo 'wallets/my-wallet.json')
 fi
-MIN_ESCROW=${1:-3}
+MIN_ESCROW=${1:-3}   # below this a failed channel is not worth the fee to close
 FAIL_MAX=${2:-2}
 # FLOP_RESERVE is money this loop must not touch: it is what the next refill cycle starts from
 RESERVE=${FLOP_RESERVE:-0}
