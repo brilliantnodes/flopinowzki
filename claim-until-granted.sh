@@ -4,67 +4,75 @@
 # claim-until-granted.sh — keep asking the faucet with ONE nonce until a grant finalises.
 #
 # The faucet's answer is the only authority: 503 "capacity full" means the request never reached the
-# queue, so retrying costs nothing and the nonce must not change. This loop re-seeds the same nonce
-# before every attempt (claim.mjs clears it on some branches), stops the moment a grant finalises,
-# and gives up after a bounded number of rounds so a stuck night does not spin forever.
+# queue, so retrying costs nothing and the nonce must not change. claim.mjs keeps its nonce in
+# <keystore dir>/state-<name>-claim.json, so that is the file this re-seeds before every attempt.
+#
+# Exit codes: 0 a grant finalised, 1 nothing after the last round.
 #
 #   ./claim-until-granted.sh [rounds] [minutes-per-round]
 set -uo pipefail
 DIR=${FLOP_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}
 STATE=${FLOP_STATE:-$DIR}
 CFG=${FLOP_CONFIG:-config.json}
-KS=${FLOP_KEYSTORE:-}
-# the keystore follows the config, exactly as step.sh does it
-if [ -z "$KS" ]; then
-  KS=$(python3 -c '
-import json, sys
-try: print(json.load(open(sys.argv[1]))["wallets"][0]["keystore"])
-except Exception: print("wallets/my-wallet.json")' "$DIR/$CFG" 2>/dev/null || echo 'wallets/my-wallet.json')
-fi
-if [ -z "$KS" ]; then
-  KS=$(python3 -c '
-import json, sys
-try: print(json.load(open(sys.argv[1]))["wallets"][0]["keystore"])
-except Exception: print("wallets/my-wallet.json")' "$DIR/$CFG" 2>/dev/null || echo 'wallets/my-wallet.json')
-fi
-ROUNDS=${1:-24}
-PER_ROUND=${2:-10}
+ROUNDS=${1:-12}
+PER_ROUND=${2:-3}
 LOG=$STATE/logs/claim-until-granted.log
-mkdir -p "$STATE/logs"
+mkdir -p "$STATE/logs" "$STATE/state"
 
+export FLOP_DIR="$DIR" FLOP_STATE="$STATE" FLOP_CONFIG="$CFG"
 export FLOP_RPC=${FLOP_RPC:-https://testnet.flop.network}
-export FLOP_STATE FLOP_CONFIG="$CFG"
+cd "$DIR" || exit 1
 
-NONCE_FILE=$STATE/tg/claim-nonce
+# the wallet's name and keystore directory decide where claim.mjs keeps its nonce
+if ! read -r WNAME WKSDIR < <(python3 -c '
+import json, os, sys
+w = json.load(open(sys.argv[1]))["wallets"][0]
+ks = w["keystore"]
+print(w.get("name", "wallet"), os.path.dirname(ks) or ".")
+' "$DIR/$CFG" 2>/dev/null); then
+  echo "claim-until-granted: cannot read the wallet from $DIR/$CFG — nothing to claim" >&2
+  exit 1
+fi
+# the keystore may be named absolutely (a machine config) or relatively (a repository config)
+case "$WKSDIR" in
+  /*) KSDIR=$WKSDIR ;;
+  *)  KSDIR=$DIR/$WKSDIR ;;
+esac
+STATE_FILE=$KSDIR/state-$WNAME-claim.json
+NONCE_FILE=$STATE/state/claim-nonce
+
 if [ ! -s "$NONCE_FILE" ]; then
   date +%s%3N | tr -d '\n' > "$NONCE_FILE"
 fi
 NONCE=$(cat "$NONCE_FILE")
-echo "$(date -u +%H:%M:%SZ) claim-until-granted: nonce $NONCE, up to $ROUNDS x ${PER_ROUND}m" | tee -a "$LOG"
+
+say() { echo "$(date -u +%H:%M:%SZ) $*" | tee -a "$LOG"; }
+say "claim-until-granted: nonce $NONCE, up to $ROUNDS x ${PER_ROUND}m, state $STATE_FILE"
 
 seed() {
   node -e '
-const fs = require("fs")
+const fs = require("fs"), path = require("path")
 const [file, nonce] = process.argv.slice(1)
 let st = {}
 try { st = JSON.parse(fs.readFileSync(file, "utf8")) } catch {}
 st.nonce = nonce            // the same nonce, every round
 st.receipt = null
+fs.mkdirSync(path.dirname(file), { recursive: true })
 fs.writeFileSync(file + ".tmp", JSON.stringify(st))
 fs.renameSync(file + ".tmp", file)
-' "$STATE/state-claim.json" "$NONCE"
+' "$STATE_FILE" "$NONCE"
 }
 
 for i in $(seq 1 "$ROUNDS"); do
   seed
-  out=$(cd "$DIR" && timeout $((PER_ROUND * 60)) node claim.mjs --config "$CFG" 2>&1)
+  out=$(timeout $((PER_ROUND * 60)) node claim.mjs --config "$CFG" 2>&1)
   echo "$out" | grep -E "finalized|granted|daily cap|low_balance|rate limited|refused" | tail -3 | sed 's/^/  /' | tee -a "$LOG"
   if echo "$out" | grep -q "finalized"; then
-    echo "$(date -u +%H:%M:%SZ) claim-until-granted: GRANTED on round $i" | tee -a "$LOG"
+    say "claim-until-granted: GRANTED on round $i"
     rm -f "$NONCE_FILE"
     exit 0
   fi
   sleep 10
 done
-echo "$(date -u +%H:%M:%SZ) claim-until-granted: no grant after $ROUNDS rounds" | tee -a "$LOG"
+say "claim-until-granted: no grant after $ROUNDS rounds"
 exit 1

@@ -4,9 +4,9 @@
 # spend-until-dry.sh — keep settling sessions while the faucet allowance is closed.
 #
 # No refill is possible until the daily cap reopens, so every round here is paid from the balance.
-# That makes round size the only real choice: the open fee is roughly fixed per session, so one big
-# round wastes far less of the balance than many small ones. Halving the balance each time keeps the
-# last round meaningful and stops before the balance can no longer cover a fee.
+# The open fee is roughly fixed per session, so one big round wastes far less of it than many small
+# ones: halving the balance each time keeps the last round meaningful and stops before the balance
+# can no longer cover a fee.
 #
 #   ./spend-until-dry.sh [min-escrow] [stops-after-failed-rounds]
 set -uo pipefail
@@ -14,7 +14,6 @@ DIR=${FLOP_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}
 STATE=${FLOP_STATE:-$DIR}
 CFG=${FLOP_CONFIG:-config.json}
 KS=${FLOP_KEYSTORE:-}
-# the keystore follows the config: a box whose wallet is w2.json has no wallet.json at all
 if [ -z "$KS" ]; then
   KS=$(python3 -c '
 import json, sys
@@ -24,9 +23,9 @@ fi
 MIN_ESCROW=${1:-3}
 FAIL_MAX=${2:-2}
 LOG=$STATE/logs/spend-until-dry.log
-mkdir -p "$STATE/logs"
+mkdir -p "$STATE/logs" "$STATE/state"
 
-export FLOP_DIR FLOP_STATE FLOP_CONFIG="$CFG" FLOP_KEYSTORE="$KS"
+export FLOP_DIR="$DIR" FLOP_STATE="$STATE" FLOP_CONFIG="$CFG"
 export FLOP_RPC=${FLOP_RPC:-https://testnet.flop.network}
 cd "$DIR" || exit 1
 

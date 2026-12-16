@@ -123,6 +123,9 @@ const kbFor = (action, idx) => (['home', 'status', 'boxes', 'calc'].includes(act
 
 // ask the selected box for the page; fall back to this machine's own renderer for the main box
 async function remoteView(idx, action) {
+  // these two read every box at once, so proxying them to one box would answer with that box's home
+  if (action === 'boxes' || action === 'calc') return view(action)
+
   const box = BOXES[idx] || BOXES[0]
   try {
     const base = String(box.url).replace(/\/$/, '')

@@ -21,13 +21,14 @@ if (!asset) {
   } catch { asset = FALLBACK }
 }
 
+let code = 0
 const api = await connect(rpc, 25000)
 try {
   const entry = await api.query.assets.asset(asset)
   const j = entry.isNone ? null : entry.toJSON()
   if (!j) {
     console.error('supply: the voucher asset is not on chain')
-    process.exit(1)
+    code = 1
   }
   const supply = Number(j.supply.toString()) / 1e18
   if (process.argv.includes('--json')) {
@@ -38,3 +39,4 @@ try {
 } finally {
   await api.disconnect()
 }
+process.exit(code)
