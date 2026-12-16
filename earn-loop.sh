@@ -27,6 +27,8 @@ GAIN_TRIES=${4:-20}
 SHARE=${FLOP_SPEND_SHARE:-80}
 # money this loop must not touch: the next cycle needs a round it can afford
 RESERVE=${FLOP_RESERVE:-0}
+# a channel smaller than this costs more to close than it holds when it fails
+MIN_ESCROW=${FLOP_MIN_ESCROW:-3}
 LOG=$STATE/logs/earn-loop.log
 mkdir -p "$STATE/logs" "$STATE/state"
 
@@ -59,12 +61,18 @@ for cycle in $(seq 1 "$CYCLES"); do
 
   bal=$(balance)
   case "$bal" in ''|*[!0-9.]*) say "balance unreadable — stopping"; exit 1;; esac
-  escrow=$(awk -v b="$bal" -v s="$SHARE" -v r="$RESERVE" 'BEGIN{e=int((b-r)*s/100); if(e<1)e=1; print e}')
-  say "balance $bal FLOP -> escrow $escrow FLOP (${SHARE}%)"
+  # the share is taken from what sits ABOVE the reserve: the reserve is never spendable
+  escrow=$(awk -v b="$bal" -v s="$SHARE" -v r="$RESERVE" 'BEGIN{e=int((b-r)*s/100); print (e<1?1:e)}')
+  say "balance $bal FLOP -> escrow $escrow FLOP (${SHARE}% of what is above the $RESERVE reserve)"
   tell "💰 earn-loop cycle $cycle: balance $bal, spending $escrow"
 
-  if ! awk "BEGIN{exit !($bal >= $escrow + 2)}"; then
-    say "balance $bal cannot fund escrow $escrow — stopping"
+  # guard on what is actually spendable; bal >= escrow + 2 alone let the reserve be spent
+  if ! awk -v b="$bal" -v r="$RESERVE" -v e="$escrow" 'BEGIN{exit !((b - r) >= e + 2)}'; then
+    say "balance $bal with reserve $RESERVE cannot fund escrow $escrow — stopping"
+    exit 1
+  fi
+  if [ "$escrow" -lt "$MIN_ESCROW" ]; then
+    say "escrow $escrow is below the $MIN_ESCROW floor — stopping rather than stranding a tiny channel"
     exit 1
   fi
 

@@ -29,12 +29,13 @@ try {
   if (!j) {
     console.error('supply: the voucher asset is not on chain')
     code = 1
-  }
-  const supply = Number(j.supply.toString()) / 1e18
-  if (process.argv.includes('--json')) {
-    console.log(JSON.stringify({ asset, supply, accounts: j.accounts ?? null }))
   } else {
-    console.log(`${supply.toFixed(8)} ${j.accounts ?? 0}`)
+    const supply = Number(j.supply.toString()) / 1e18
+    if (process.argv.includes('--json')) {
+      console.log(JSON.stringify({ asset, supply, accounts: j.accounts ?? null }))
+    } else {
+      console.log(`${supply.toFixed(8)} ${j.accounts ?? 0}`)
+    }
   }
 } finally {
   await api.disconnect()
